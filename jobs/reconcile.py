@@ -23,21 +23,25 @@ a crash to prove nothing was counted twice.
 from __future__ import annotations
 
 import csv
-import os
-import re
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import psycopg
 
 from database import connect_database
+from scoreboard import WINDOW_PARAMS, WINDOW_START_SQL
+from settings import (
+    ARCHIVED_LANDING_DIR,
+    FEED_FILE_GLOB,
+    FRESHNESS_TARGET_SECONDS,
+    HEADER_FIRST_FIELD,
+    LANDING_DIR,
+    LINE_BREAK,
+    SETTLED_AFTER_SECONDS,
+)
 
-LANDING_DIR = os.environ.get("LANDING_DIR", "/opt/kloudkart/landing")
-ARCHIVE_DIR = os.environ.get("ARCHIVE_DIR", "/opt/kloudkart/archive")
-# Spark archives a file under its full original path (stream_job.py, cleanSource).
-FEED_FOLDERS = [Path(LANDING_DIR), Path(ARCHIVE_DIR + LANDING_DIR)]
-FEED_FILE_GLOB = "events_*.csv"
-HEADER_FIRST_FIELD = "event_id"
-LINE_BREAK = re.compile(r"\r\n|\r|\n")  # the line breaks Spark's text reader splits on
+FEED_FOLDERS = [Path(LANDING_DIR), Path(ARCHIVED_LANDING_DIR)]
 
 FILE_LOG_TOTALS = """
     SELECT count(*)                         AS files,
@@ -93,15 +97,16 @@ SCOREBOARD_TOTALS = """
     FROM board FULL JOIN events ON board.category = events.category
     ORDER BY category
 """
-SCOREBOARD_MISMATCHES = """
+# Recounted with the scoreboard's own window definition (scoreboard.py), so an
+# empty or wrongly sized scoreboard shows up as mismatches, never as "0 of 0".
+SCOREBOARD_MISMATCHES = f"""
     WITH recount AS (
         SELECT category,
-               date_bin(window_end - window_start, event_time, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS window_start,
+               {WINDOW_START_SQL} AS window_start,
                count(*) FILTER (WHERE event_type = 'view')        AS views,
                count(*) FILTER (WHERE event_type = 'add_to_cart') AS carts,
                count(*) FILTER (WHERE event_type = 'purchase')    AS purchases
         FROM activity.shopper_events
-        CROSS JOIN (SELECT window_start, window_end FROM activity.category_scoreboard LIMIT 1) AS size
         GROUP BY 1, 2
     )
     SELECT count(*) AS windows_checked,
@@ -128,17 +133,17 @@ FEED_AGAINST_LOG = """
            (SELECT count(*) FROM feed JOIN activity.file_ingestion_log logged USING (source_file)
              WHERE logged.data_rows <> feed.data_rows)                     AS files_with_different_rows
 """
-# A scoreboard minute is settled 30 minutes after it ends (ADR-003). Events
-# later than that are still counted; this query reports them.
-SETTLED_AFTER = "30 minutes"
+# Events by lateness against the freshness bar and the settling threshold
+# (ADR-003): events after the threshold are still counted, and reported here.
 EVENTS_BY_LATENESS = """
-    SELECT CASE WHEN landed_at - event_time <= interval '30 seconds' THEN '1. within 30 s'
-                WHEN landed_at - event_time <= %(settled_after)s::interval THEN '2. within the settling threshold'
+    SELECT CASE WHEN landed_at - event_time <= make_interval(secs => %(target_s)s) THEN '1. within 30 s'
+                WHEN landed_at - event_time <= make_interval(secs => %(settled_s)s)
+                     THEN '2. within the settling threshold'
                 ELSE '3. after the threshold: a late correction' END AS lateness,
            count(*)                                         AS events,
            count(*) FILTER (WHERE event_type = 'purchase')  AS purchases,
            coalesce(sum(revenue_ghs), 0)                    AS revenue_ghs,
-           count(*) FILTER (WHERE event_date <> (landed_at AT TIME ZONE 'UTC')::date) AS landed_on_a_later_day
+           count(*) FILTER (WHERE (landed_at AT TIME ZONE 'UTC')::date > event_date) AS landed_on_a_later_day
     FROM activity.shopper_events
     GROUP BY 1
     ORDER BY 1
@@ -150,16 +155,66 @@ QUARANTINE_BY_REASON = """
     ORDER BY lines DESC
 """
 
+Rows = list[dict[str, object]]
+
+
+def zero(*columns: str) -> Callable[[Rows], list[str]]:
+    """Gate: each named column must be 0 in every row."""
+    return lambda rows: [f"{column} = {row[column]}" for row in rows for column in columns if row[column] != 0]
+
+
+def equal(*pairs: tuple[str, str]) -> Callable[[Rows], list[str]]:
+    """Gate: each pair of columns must be equal in every row."""
+    return lambda rows: [
+        f"{row.get('category', '')} {left} = {row[left]} but {right} = {row[right]}".strip()
+        for row in rows
+        for left, right in pairs
+        if row[left] != row[right]
+    ]
+
+
+def balanced(rows: Rows) -> list[str]:
+    """Gate: every logged data row is inserted, a duplicate or quarantined."""
+    return [
+        f"data_rows {row['data_rows']} != inserted + duplicates + quarantined"
+        for row in rows
+        if row["data_rows"] != row["inserted"] + row["duplicates"] + row["quarantined"]
+    ]
+
+
+def report_only(rows: Rows) -> list[str]:
+    return []
+
+
+FEED_AGAINST_LOG_GATE = zero("feed_files_not_logged", "logged_files_not_in_feed", "files_with_different_rows")
+# (title, query, gate). A gate returns what is wrong; any failure exits 1.
 SECTIONS = [
-    ("File ingestion log: data rows = inserted + duplicates + quarantined", FILE_LOG_TOTALS),
-    ("Stored tables against the log", STORED_VS_LOGGED),
-    ("Unique events by type", EVENTS_BY_TYPE),
-    ("Purchases by Finance day (UTC event date)", PURCHASES_BY_DAY),
-    ("Scoreboard totals against the event table, per category", SCOREBOARD_TOTALS),
-    ("Scoreboard windows that differ from a fresh recount of the event table", SCOREBOARD_MISMATCHES),
-    ("Events by lateness (landed time minus event time)", EVENTS_BY_LATENESS),
-    ("Quarantined lines by reason", QUARANTINE_BY_REASON),
+    ("File ingestion log: data rows = inserted + duplicates + quarantined", FILE_LOG_TOTALS, balanced),
+    (
+        "Stored tables against the log",
+        STORED_VS_LOGGED,
+        lambda rows: equal(("events_stored", "events_logged"))(rows) + zero("events_without_file_log")(rows),
+    ),
+    ("Unique events by type", EVENTS_BY_TYPE, report_only),
+    ("Purchases by Finance day (UTC event date)", PURCHASES_BY_DAY, report_only),
+    (
+        "Scoreboard totals against the event table, per category",
+        SCOREBOARD_TOTALS,
+        equal(("board_views", "event_views"), ("board_carts", "event_carts"), ("board_purchases", "event_purchases")),
+    ),
+    (
+        "Scoreboard windows that differ from a fresh recount of the event table",
+        SCOREBOARD_MISMATCHES,
+        zero("windows_not_matching"),
+    ),
+    ("Events by lateness (landed time minus event time)", EVENTS_BY_LATENESS, report_only),
+    ("Quarantined lines by reason", QUARANTINE_BY_REASON, report_only),
 ]
+QUERY_PARAMETERS = {
+    **WINDOW_PARAMS,
+    "target_s": FRESHNESS_TARGET_SECONDS,
+    "settled_s": SETTLED_AFTER_SECONDS,
+}
 
 
 def count_feed_rows() -> dict[str, int]:
@@ -172,31 +227,43 @@ def count_feed_rows() -> dict[str, int]:
     for folder in FEED_FOLDERS:
         for path in folder.glob(FEED_FILE_GLOB):
             lines = [line for line in LINE_BREAK.split(path.read_text(encoding="utf-8")) if line.strip(" ")]
-            rows[path.name] = sum(1 for line in lines
-                                  if next(csv.reader([line]), [""])[0] != HEADER_FIRST_FIELD)
+            rows[path.name] = sum(1 for line in lines if next(csv.reader([line]), [""])[0] != HEADER_FIRST_FIELD)
     return rows
 
 
-def print_table(connection: psycopg.Connection, title: str, sql: str,
-                parameters: dict[str, object] | None = None) -> None:
-    """Run one read-only query and print its result as a markdown table."""
+def print_table(
+    connection: psycopg.Connection, title: str, sql: str, parameters: dict[str, object] | None = None
+) -> Rows:
+    """Run one read-only query, print its result as a markdown table, and return its rows."""
     cursor = connection.execute(sql, parameters)
     columns = [column.name for column in cursor.description]
+    rows = cursor.fetchall()
     print(f"\n### {title}\n")
     print("| " + " | ".join(columns) + " |")
     print("|" + "---|" * len(columns))
-    for row in cursor.fetchall():
+    for row in rows:
         print("| " + " | ".join("" if value is None else str(value) for value in row) + " |")
+    return [dict(zip(columns, row)) for row in rows]
 
 
 def main() -> None:
     print("# Reconciliation")
     feed = count_feed_rows()
     with connect_database() as connection:
-        print_table(connection, "The feed against the file ingestion log (files in landing and archive)",
-                    FEED_AGAINST_LOG, {"names": list(feed), "rows": list(feed.values())})
-        for title, sql in SECTIONS:
-            print_table(connection, title, sql, {"settled_after": SETTLED_AFTER})
+        rows = print_table(
+            connection,
+            "The feed against the file ingestion log (files in landing and archive)",
+            FEED_AGAINST_LOG,
+            {"names": list(feed), "rows": list(feed.values())},
+        )
+        failures = FEED_AGAINST_LOG_GATE(rows)
+        for title, sql, gate in SECTIONS:
+            failures += gate(print_table(connection, title, sql, QUERY_PARAMETERS))
+    print("\n### Result\n")
+    if failures:
+        print("FAILED: " + "; ".join(failures))
+        sys.exit(1)
+    print("PASSED: every gated check above matches.")
 
 
 if __name__ == "__main__":
