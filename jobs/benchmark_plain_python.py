@@ -6,19 +6,21 @@ contract (same constants as feed_contract.py) row by row in plain Python, on one
 core. The database write is not measured here: it would be the same SQL as the
 Spark design's (event_sink.py), whose cost the load test already measured.
 
-Fidelity check: for the files benchmarked, the rows it quarantines must equal
-what the pipeline quarantined for the same files (activity.file_ingestion_log).
+Fidelity check: for the files benchmarked, the data rows it counts and the rows
+it quarantines must equal what the pipeline logged for the same files
+(activity.file_ingestion_log); otherwise it exits 1, because a benchmark of
+different rules would measure the wrong thing.
 
 Read-only. Runs under spark-submit only so that feed_contract's constants import;
-the benchmark itself uses no Spark:
-    docker compose exec spark spark-submit /opt/kloudkart/jobs/benchmark_plain_python.py <files>
+the benchmark itself uses no Spark. The optional argument limits the run to the
+first N archived files (by name); without it, every archived file is read:
+    docker compose exec spark spark-submit /opt/kloudkart/jobs/benchmark_plain_python.py [file count]
 """
 
 from __future__ import annotations
 
 import csv
 import datetime as dt
-import os
 import re
 import sys
 import time
@@ -38,11 +40,10 @@ from feed_contract import (
     PESEWAS_PATTERN,
     PESEWAS_PER_CEDI,
 )
+from settings import ARCHIVED_LANDING_DIR, FEED_FILE_GLOB, LINE_BREAK
 
-ARCHIVED = Path(os.environ.get("ARCHIVE_DIR", "/opt/kloudkart/archive") + os.environ.get("LANDING_DIR", "/opt/kloudkart/landing"))
 # Python spellings of feed_contract.TEXT_TIME_FORMATS, in the same order.
 PYTHON_TIME_FORMATS = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%z", "%d/%m/%Y %H:%M"]
-LINE_BREAK = re.compile(r"\r\n|\r|\n")
 EVENT_ID = re.compile(EVENT_ID_PATTERN)
 EPOCH_MILLIS = re.compile(EPOCH_MILLIS_PATTERN)
 CEDIS = re.compile(CEDIS_PATTERN)
@@ -69,8 +70,20 @@ def check_row(fields: list[str], landed_at: dt.datetime) -> tuple[str | None, tu
         return "truncated_row", None
     if len(fields) > MAX_FIELD_COUNT:
         return "too_many_fields", None
-    (event_id, raw_time, session_id, customer_id, product_id, raw_category,
-     raw_type, raw_quantity, raw_price, currency, device, city) = fields[:EXPECTED_FIELD_COUNT]
+    (
+        event_id,
+        raw_time,
+        session_id,
+        customer_id,
+        product_id,
+        raw_category,
+        raw_type,
+        raw_quantity,
+        raw_price,
+        currency,
+        device,
+        city,
+    ) = fields[:EXPECTED_FIELD_COUNT]
     if not EVENT_ID.match(event_id.strip()):
         return "invalid_event_id", None
     event_time = parse_time(raw_time)
@@ -96,13 +109,24 @@ def check_row(fields: list[str], landed_at: dt.datetime) -> tuple[str | None, tu
     except ValueError:
         quantity = None
     quantity = quantity if quantity is not None and quantity > 0 else None
-    return None, (event_id.strip(), event_time, event_type, category, session_id or None,
-                  customer_id or None, product_id or None, quantity, unit_price, device, city)
+    return None, (
+        event_id.strip(),
+        event_time,
+        event_type,
+        category,
+        session_id or None,
+        customer_id or None,
+        product_id or None,
+        quantity,
+        unit_price,
+        device,
+        city,
+    )
 
 
 def main() -> None:
     sample_size = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-    files = sorted(ARCHIVED.glob("events_*.csv"))[:sample_size or None]
+    files = sorted(Path(ARCHIVED_LANDING_DIR).glob(FEED_FILE_GLOB))[: sample_size or None]
     started = time.perf_counter()
     rows = quarantined = 0
     for path in files:
@@ -120,10 +144,16 @@ def main() -> None:
     with connect_database() as connection:
         logged = connection.execute(
             "SELECT coalesce(sum(data_rows), 0), coalesce(sum(rows_quarantined), 0) FROM activity.file_ingestion_log "
-            "WHERE source_file = ANY(%(names)s)", {"names": [path.name for path in files]}).fetchone()
-    print(f"files: {len(files)}; data rows: {rows} (pipeline logged {logged[0]}); "
-          f"quarantined: {quarantined} (pipeline quarantined {logged[1]})")
+            "WHERE source_file = ANY(%(names)s)",
+            {"names": [path.name for path in files]},
+        ).fetchone()
+    print(
+        f"files: {len(files)}; data rows: {rows} (pipeline logged {logged[0]}); "
+        f"quarantined: {quarantined} (pipeline quarantined {logged[1]})"
+    )
     print(f"plain Python, one process: {seconds:.2f} s, {rows / seconds:,.0f} rows/s")
+    if (rows, quarantined) != tuple(logged):
+        sys.exit("FAILED: the plain-Python rules disagree with the pipeline for these files")
 
 
 if __name__ == "__main__":
