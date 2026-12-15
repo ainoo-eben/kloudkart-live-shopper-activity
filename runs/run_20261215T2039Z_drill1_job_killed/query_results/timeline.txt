@@ -1,0 +1,10 @@
+runbook section 2 start at 2026-12-15T20:40:13Z
+instructor kill (kill -9 of every stream_job.py process) at 2026-12-15T20:42:25.728280+00:00
+  the job's database transaction was open: pid=64812 state=idle in transaction started=2026-12-15 20:42:25.692649+00:00 open_for=0:00:00.010776
+  statement: 
+    INSERT INTO activity.file_ingestion_log
+        (source
+  pipeline database sessions 2 s after the kill: 0
+note: batch 24's transaction was open when the watcher saw it (20:42:25.692 start), but its rows were written by 20:42:25.703 and PostgreSQL committed it before the kill completed (20:42:25.728); Spark had not recorded batch 24 as done (offsets 24, commits 23)
+runbook section 5 step 4: job started at 2026-12-15T20:43:17Z
+runbook section 5 step 6: reconcile at 2026-12-15T20:46:42Z

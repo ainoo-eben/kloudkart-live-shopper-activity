@@ -228,6 +228,19 @@ analyst the live dashboard is behind.
 |---|---|---|
 | Streaming job killed (`kill -9`) at 20:25:53Z during a live feed, restarted at 20:27:56Z | FIRING email at 20:26:25Z (oldest waiting file 34 s old); lag peaked at 147.5 s; the restarted job caught up on 46 files in one batch by 20:28:18Z; CLEARED email at 20:28:55Z after three healthy checks; 2 emails in total for the outage; all 12,607 rows reconciled | `runs/run_20261215T2023Z_freshness_alert/query_results/mailpit_inbox.md`, `freshness_checker_log.txt`, `reconcile.md` |
 
+## Operations
+
+`docs/runbook.md` is for the on-call engineer: how to start, stop and check the
+job; how to tell healthy from slow, stuck or dead; what to do when the
+freshness alert fires; step-by-step recovery for a killed job (Drill 1) and for
+a change to the scoreboard's aggregation (Drill 2); and when the checkpoint may
+be deleted. Both drills were rehearsed by following it word for word.
+
+| Drill | Result | Evidence |
+|---|---|---|
+| 1: job killed (`kill -9`) at the moment its database transaction was open | The in-flight batch had committed in PostgreSQL but not in Spark's checkpoint; on restart it re-ran with the same files and inserted nothing. All 120 files and 9,501 rows the feed delivered are stored, each file with its exact row count; scoreboard 0 mismatches | `runs/run_20261215T2039Z_drill1_job_killed/query_results/` |
+| 2: scoreboard switched from 1-minute to 5-minute windows during a live feed, then rolled back | Checkpoint kept; history rebuilt from the event table in one transaction; events identical before and after; 0 windows of the old size left; totals equal the event table; 0 mismatches after the switch and after the rollback; no alert | `runs/run_20261215T2047Z_drill2_scoreboard_change/query_results/` |
+
 ## Run the feed
 
 The generator runs on the host and writes CSV micro-batches into `landing/`.
@@ -282,7 +295,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `jobs/event_sink.py` | Writes one micro-batch to PostgreSQL in one transaction, duplicate-safely, and refreshes the scoreboard windows it touched |
 | `jobs/scoreboard.py` | Scoreboard window rule and the SQL that recounts windows from the event table |
 | `jobs/rebuild_scoreboard.py` | Rebuilds the whole scoreboard from the event table in one transaction |
-| `jobs/reconcile.py` | Read-only reconciliation of stored data against the per-file log, and of every scoreboard window against a recount |
+| `jobs/reconcile.py` | Read-only reconciliation: the feed's files and rows against the per-file log, stored data against the log, and every scoreboard window against a recount |
 | `sql/` | One idempotent file per schema object (`001_create_schema.sql` … `005_create_file_ingestion_log.sql`) |
 | `runs/run_log.md` | Index of every deliberate run; each number in a document traces back to a row |
 | `runs/<run id>/query_results/` | Saved outputs that documents cite (raw `.log` files stay local and are git-ignored) |

@@ -1,0 +1,296 @@
+# Runbook: Kloud Kart live shopper activity
+
+For the on-call engineer. You do not need to have read the code. Every step is
+a command to copy, plus what you should see. Commands are run from the
+project folder on the host.
+
+Rehearsed on 2026-12-15 by following it word for word: Drill 1
+(`runs/run_20261215T2039Z_drill1_job_killed`) and Drill 2 with its rollback
+(`runs/run_20261215T2047Z_drill2_scoreboard_change`).
+
+> **Git Bash on Windows:** put `MSYS_NO_PATHCONV=1` in front of every
+> `docker compose exec` command, or Git Bash rewrites the `/opt/...` paths.
+> PowerShell, Linux and macOS need nothing extra.
+
+## 1. What is running
+
+```
+event generator (the shop's feed)
+   │  one CSV file about every 3 s
+   ▼
+landing/ ──► streaming job (Spark, in the "spark" container) ──► PostgreSQL ("db" container)
+   │            │ every 5 s: reads new files, cleans them,         activity.shopper_events      raw events, one row per event
+   │            │ writes one database transaction per batch        activity.category_scoreboard views/carts/purchases per category per minute
+   │            │                                                  activity.quarantined_rows    lines that could not be counted
+   │            ▼                                                  activity.file_ingestion_log  one row per file stored
+   │         checkpoint (Docker volume spark_checkpoints):
+   │         which files are done, and the batch in flight
+   ▼
+archive/opt/kloudkart/landing/   files already stored, moved there by the job
+
+freshness checker (own process) ──► email to data-oncall@kloudkart.example (Mailpit: http://localhost:8025)
+```
+
+Three facts make recovery safe:
+
+1. **A batch is all or nothing.** All rows from one batch are written in one
+   database transaction. If the job dies mid-batch, the database keeps
+   nothing from that batch.
+2. **Storing twice changes nothing.** An event already stored, a re-sent file
+   or a re-run batch inserts nothing new. Every event has a unique id.
+3. **The scoreboard is always recounted from the event table,** never added
+   to. So it can be rebuilt from scratch at any time and come out exactly
+   right.
+
+## 2. Start, stop, check
+
+Start everything (the job and checker logs go to files inside the container):
+
+```bash
+docker compose up -d
+docker compose --profile alerts up -d mailpit
+docker compose exec -d spark sh -c "spark-submit /opt/kloudkart/jobs/stream_job.py >> /tmp/stream_job.log 2>&1"
+docker compose exec -d spark sh -c "python3 /opt/kloudkart/jobs/freshness_alert.py >> /tmp/freshness_alert.log 2>&1"
+```
+
+The job applies the database schema itself and resumes from its checkpoint.
+The first batch takes about 6 s while Spark warms up.
+
+Stop the job. This is safe at any moment, for the reasons in section 1:
+
+```bash
+docker compose exec spark pkill -f SparkSubmit
+```
+
+Check that it is running. You should see a `spark-submit … stream_job.py` line;
+no output means it is not running:
+
+```bash
+docker compose exec spark pgrep -af SparkSubmit
+```
+
+Read its last batches:
+
+```bash
+docker compose exec spark sh -c "grep 'batch=' /tmp/stream_job.log | tail -n 6"
+```
+
+Each batch logs two lines:
+
+- `batch=… files=… rows=… inserted=… duplicates=… quarantined=… windows=… seconds=…`
+  says what was stored;
+- `progress batch=… duration_ms=…` gives Spark's timing for that batch:
+  - `latestOffset`: listing the landing folder;
+  - `walCommit` and `commitOffsets`: writing the checkpoint;
+  - `addBatch`: cleaning the rows and writing them to PostgreSQL.
+
+How far behind the database is (names from `.env`; both default to
+`kloudkart`):
+
+```bash
+docker compose exec db psql -U kloudkart -d kloudkart -c "SELECT max(committed_at) AS last_commit, now() - max(committed_at) AS since FROM activity.file_ingestion_log;"
+```
+
+## 3. Healthy, slow, stuck or dead
+
+| What you see | Healthy | Slow | Stuck | Dead |
+|---|---|---|---|---|
+| `pgrep -af SparkSubmit` | A line | A line | A line | Nothing |
+| New `batch=` lines while the feed runs | Every 5 s | Every 5 s or later | None | None |
+| Files in `landing/` (`ls landing \| wc -l`) | 0–3 | Growing slowly | Growing by one every 3 s | Growing by one every 3 s |
+| `triggerExecution` in `progress` lines | Under 1,000 ms | Several seconds | No new lines | No new lines |
+| Freshness checker log (`/tmp/freshness_alert.log`) | `state=OK`, lag under 10 s | Lag rising towards 30 s | Lag rising 10 s per check | Lag rising 10 s per check |
+
+If the feed itself stops, no files land, nothing waits, and the checker stays
+OK. That is a problem upstream of this pipeline. If the shop says it is
+sending but `landing/` gets no new files, escalate to whoever runs the feed.
+
+## 4. The freshness alert fired
+
+An email `[FIRING] Kloud Kart shopper data is N s behind (bar 30 s)` means a
+file landed more than 30 s ago and its rows are not yet queryable. You get
+one email when it fires, one `[CLEARED]` email when it has been healthy for
+30 s, and a reminder every 30 minutes in between.
+
+1. **Is the job running?** (`pgrep`, section 2). If not, follow section 5.
+2. **If it is running, read the last `progress` lines** (section 2) and find
+   the large figure:
+   - `latestOffset` in seconds: the landing folder is full. Count it with
+     `ls landing | wc -l`. The job archives files after storing them, so more
+     than a few dozen means it has fallen behind. It catches up in batches of
+     up to 100 files.
+   - `addBatch` in seconds: the database is slow or the batch is very large.
+     Check that PostgreSQL is up with `docker compose ps db`.
+   - `walCommit` or `commitOffsets` in seconds: the checkpoint storage is
+     slow. Check that `CHECKPOINT_DIR=spark_checkpoints` is set in `.env`.
+3. **Is PostgreSQL up?** `docker compose ps db` should say `healthy`.
+4. **If the lag is not falling within 15 minutes,** tell the Operations
+   analyst the live dashboard is behind, and by how much.
+5. **After it clears,** run the reconciliation (section 7) and record the
+   times for the post-mortem.
+
+## 5. Drill 1: the job died mid-batch
+
+**Goal:** bring the job back and prove that nothing was lost and nothing was
+counted twice.
+
+1. **Confirm it is dead.** `pgrep -af SparkSubmit` prints nothing.
+2. **Do not touch** the checkpoint, the landing folder or the tables. The
+   checkpoint is what lets the job finish the batch it was in.
+3. **See what was in flight.** Spark records a batch's files before
+   processing it (offsets) and marks the batch done after the database
+   commit (commits):
+
+   ```bash
+   docker compose exec spark sh -c "cd /opt/kloudkart/checkpoints/shopper_events_ingest && echo last batch started: \$(ls offsets | sort -n | tail -1) && echo last batch done: \$(ls commits | sort -n | tail -1)"
+   ```
+
+   If started is one higher than done, that batch was in flight. Check that
+   none of it reached the database. Replace `N` with the in-flight batch
+   number; the result should be `0`:
+
+   ```bash
+   docker compose exec db psql -U kloudkart -d kloudkart -c "SELECT count(*) FROM activity.file_ingestion_log WHERE batch_id = N AND committed_at > now() - interval '1 day';"
+   ```
+
+   It is `0` when the job died before or during its database transaction,
+   because PostgreSQL rolled the transaction back. If it shows files, the job
+   died after the database commit but before Spark marked the batch done. The
+   gap is a few milliseconds, and a kill can land in it.
+   Both cases are safe: on restart Spark re-runs batch `N` with exactly the
+   same files, and anything already stored is skipped as a duplicate.
+4. **Start the job** (section 2). Its first lines re-run batch `N`.
+5. **Wait until it has caught up.** `landing/` should hold 0–3 files, and the
+   freshness checker should be back to `state=OK`. Expect a `[FIRING]` email if
+   the job was down more than 30 s, and a `[CLEARED]` email after this.
+6. **Reconcile** (section 7). All checks must pass.
+
+## 6. Drill 2: a change to how the scoreboard is aggregated
+
+Examples: 5-minute windows instead of 1-minute, a new count (sessions, revenue),
+or another breakdown (category and device).
+
+**What happens to the checkpoint: keep it.** The checkpoint only records
+which files have been read. It holds no running totals: the scoreboard is
+computed in PostgreSQL from the event table, not inside Spark. A change to
+the aggregation does not touch the checkpoint, and the job restarts on it.
+Spark allows the batch-processing code to change between restarts. Deleting
+the checkpoint would only make the job re-read the landing folder for
+nothing.
+
+**Where correct history for the day comes from: the event table.** It holds
+every stored event, each once. The rebuild recounts the whole scoreboard from
+it in one transaction.
+
+1. **Make the change in code.**
+   - The window size is `SCOREBOARD_WINDOW` in `jobs/scoreboard.py`; the
+     counting is the SQL in the same file.
+   - If the table needs a new column or key, add a new numbered file in
+     `sql/` (for example `006_alter_category_scoreboard.sql`). Never edit a
+     file that has already been applied.
+2. **Tell the Operations analyst** when the scoreboard will switch over. The
+   job is stopped for under a minute; if that passes 30 s, a `[FIRING]` and a
+   `[CLEARED]` email follow.
+3. **Stop the job** (section 2). New files wait in `landing/`; nothing is
+   lost.
+4. **Record the event table** now that nothing is writing to it. Save the
+   output:
+
+   ```bash
+   docker compose exec db psql -U kloudkart -d kloudkart -c "SELECT count(*) AS events, sum(revenue_ghs) AS revenue, md5(string_agg(event_id, ',' ORDER BY event_id)) AS ids FROM activity.shopper_events;"
+   ```
+
+5. **Apply any new SQL file**, then rebuild the scoreboard from the event
+   table (one transaction; readers see the old scoreboard until it commits).
+   The last line says how many windows were rebuilt and their size:
+
+   ```bash
+   docker compose exec spark python3 /opt/kloudkart/jobs/apply_schema.py
+   docker compose exec spark python3 /opt/kloudkart/jobs/rebuild_scoreboard.py
+   ```
+
+6. **Run step 4's query again.** It must be identical: the switch-over did
+   not touch a single event.
+7. **Start the job** (section 2). It picks up the waiting files and updates
+   the scoreboard with the new rule.
+8. **Prove the switch-over** once the job has caught up: reconcile (section 7).
+   - **Scoreboard totals:** each category's totals equal its event counts.
+     A double count or a gap would show here.
+   - **Windows differing from a recount:** 0. Every window, in the new size,
+     equals an independent recount of the event table.
+   - **No window of the old size is left:**
+
+     ```bash
+     docker compose exec db psql -U kloudkart -d kloudkart -c "SELECT count(*) AS windows, min(window_end - window_start) AS smallest, max(window_end - window_start) AS largest FROM activity.category_scoreboard;"
+     ```
+
+9. **To roll back,** undo the code change and repeat steps 3 to 8.
+
+If the new rule needs a field the event table does not store (for example
+`ab_variant`, which is not kept), the history cannot come from the event
+table. It would have to be re-read from the archived files. That is a
+backfill, not covered here: escalate before promising Operations a date.
+
+## 7. Reconcile: prove the numbers are exactly right
+
+Run it when the job has caught up:
+
+```bash
+docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
+```
+
+| Section | Must show |
+|---|---|
+| The feed against the file ingestion log | `feed_files_not_logged` = 0, `logged_files_not_in_feed` = 0, `files_with_different_rows` = 0. Every file the feed delivered was stored with every one of its rows, counted independently of Spark |
+| File ingestion log | `data_rows` = `inserted` + `duplicates` + `quarantined` |
+| Stored tables against the log | `events_stored` = `events_logged`, `events_without_file_log` = 0 |
+| Scoreboard totals against the event table | Each pair of columns equal |
+| Scoreboard windows that differ from a fresh recount | `windows_not_matching` = 0 |
+
+`quarantine_lines_stored` can be lower than `quarantine_rows_logged`. A bad line
+that arrives twice, re-sent or re-run, is logged twice but stored once.
+
+## 8. The checkpoint: when you may delete it
+
+The checkpoint lives in the Docker volume `spark_checkpoints`, at
+`/opt/kloudkart/checkpoints/shopper_events_ingest` inside the `spark`
+container.
+
+**Never delete it:**
+
+- after a crash: restarting on it is the recovery (section 5);
+- to fix wrong counts: deleting it does not change the database. Rebuild the
+  scoreboard instead (section 6, step 5);
+- for a scoreboard change: section 6;
+- while the job is running.
+
+**It is safe to delete it** when the job is stopped and the change is to
+where or how files are read. Examples: another landing folder, another file
+pattern, or a switch to a message queue. Spark refuses to start on a
+checkpoint that does not match such a change. With a new checkpoint the job
+reads every file in `landing/` again. Those are only files not yet stored
+plus the last batch's files, and the sink skips anything already stored.
+Archived files are not re-read; they are already stored.
+
+```bash
+docker compose exec spark pkill -f SparkSubmit
+docker compose exec spark rm -rf /opt/kloudkart/checkpoints/shopper_events_ingest
+```
+
+**Never move files out of `landing/` by hand.** The job moves each file to the
+archive once it is stored. A file moved by hand before that is never stored.
+
+## 9. Other situations
+
+- **The shop re-sends files** (the re-upload incident). Nothing to do: re-sent
+  rows are counted as duplicates and nothing changes. The reconciliation's
+  `duplicates` rises and the event and scoreboard totals do not.
+- **Re-sending files on purpose** to re-test it:
+  `python event_generator.py --replay ./archive/opt/kloudkart/landing --out ./landing`.
+- **The archive grows** by about 255 MB a day at normal volume. Deleting
+  archived files never changes the tables, but anything deleted can no longer
+  be re-read for a backfill.
+- **PostgreSQL was down.** A batch that cannot reach the database fails, and
+  the job stops. Start PostgreSQL (`docker compose up -d db`), then start the
+  job: it re-runs the failed batch (section 5). Not rehearsed: the drills
+  covered a killed job, not a lost database.
