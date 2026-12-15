@@ -124,6 +124,33 @@ docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
 | Killed with `kill -9` while batch 2 was in flight, then restarted | Batch 2 had not reached the database; on restart it re-ran with the same 100 files, and every count matched | `runs/run_20261215T1131Z_ingest_rebuild/query_results/` |
 | Rebuilt from empty over all 595 files | 47,299 data rows = 30,931 inserted + 16,124 duplicates + 244 quarantine arrivals (166 distinct lines); events and revenue identical to the first run | `runs/run_20261215T1131Z_ingest_rebuild/query_results/reconcile_after_crash_recovery.md` |
 
+## Scoreboard
+
+`activity.category_scoreboard` holds views, cart adds and purchases per
+category per one-minute window of event time. It is never added to. In the
+same transaction that stores a micro-batch, the windows that gained new events
+are recounted from `activity.shopper_events` and overwritten with the absolute
+totals (`jobs/scoreboard.py`). So the scoreboard is exactly as duplicate-safe
+as the event table: a duplicate or re-sent row inserts no event and touches no
+window, and a late event recounts the minute it happened in, however late it
+arrives.
+
+Rebuild it from history at any time, also while the job runs (one
+transaction; readers never see a half-built scoreboard):
+
+```
+docker compose exec spark python3 /opt/kloudkart/jobs/rebuild_scoreboard.py
+```
+
+`reconcile.py` checks every window against an independent recount of the
+event table.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Live run, 5-minute feed | Current minute updated every few seconds (snapshot at 12:24:39Z: window 12:24 last updated 12:24:33Z); 134 windows, 0 differing from a recount | `runs/run_20261215T1221Z_live_scoreboard/query_results/scoreboard_mid_run_snapshot.txt`, `reconcile_before_replay.md` |
+| Re-upload of 48 files during the live run | 0 events inserted, 0 windows touched; scoreboard fingerprint (window count plus an MD5 of every row) identical before and after | `runs/run_20261215T1221Z_live_scoreboard/query_results/scoreboard_fingerprint_*_replay.txt`, `reconcile_after_replay.md` |
+| Rebuilt from empty after the live run | Same 134 windows and same fingerprint as the scoreboard built batch by batch; 0 windows differing from a recount | `runs/run_20261215T1221Z_live_scoreboard/query_results/scoreboard_fingerprint_after_rebuild.txt`, `reconcile_after_rebuild.md` |
+
 ## Run the feed
 
 The generator runs on the host and writes CSV micro-batches into `landing/`.
@@ -166,8 +193,10 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `jobs/reset_tables.py` | Empties every pipeline table; guarded by `CONFIRM_RESET=yes` |
 | `jobs/profile_feed.py` | Batch profiling report over the landing folder |
 | `jobs/stream_job.py` | The streaming pipeline: watches the landing folder and stores each micro-batch |
-| `jobs/event_sink.py` | Writes one micro-batch to PostgreSQL in one transaction, duplicate-safely |
-| `jobs/reconcile.py` | Read-only reconciliation of stored data against the per-file log |
+| `jobs/event_sink.py` | Writes one micro-batch to PostgreSQL in one transaction, duplicate-safely, and refreshes the scoreboard windows it touched |
+| `jobs/scoreboard.py` | Scoreboard window rule and the SQL that recounts windows from the event table |
+| `jobs/rebuild_scoreboard.py` | Rebuilds the whole scoreboard from the event table in one transaction |
+| `jobs/reconcile.py` | Read-only reconciliation of stored data against the per-file log, and of every scoreboard window against a recount |
 | `sql/` | One idempotent file per schema object (`001_create_schema.sql` … `005_create_file_ingestion_log.sql`) |
 | `runs/run_log.md` | Index of every deliberate run; each number in a document traces back to a row |
 | `runs/<run id>/query_results/` | Saved outputs that documents cite (raw `.log` files stay local and are git-ignored) |

@@ -4,7 +4,9 @@ Read-only. Prints a markdown report built from the database alone:
 - the file ingestion log's row balance (data rows = inserted + duplicates +
   quarantined), summed over every file;
 - that the stored tables hold exactly what the log says was inserted;
-- unique events by type, with purchase revenue, and by Finance day (UTC).
+- unique events by type, with purchase revenue, and by Finance day (UTC);
+- that every scoreboard window equals an independent recount of the event
+  table, and that scoreboard totals per category equal the event table's.
 
 Compare its "data rows" with the line count of the landing folder, or with the
 generator's own total, to prove nothing was lost; compare "events stored" before
@@ -55,6 +57,43 @@ PURCHASES_BY_DAY = """
     GROUP BY event_date
     ORDER BY event_date
 """
+SCOREBOARD_TOTALS = """
+    WITH board AS (
+        SELECT category, sum(view_count) AS views, sum(cart_count) AS carts, sum(purchase_count) AS purchases
+        FROM activity.category_scoreboard GROUP BY category
+    ), events AS (
+        SELECT category,
+               count(*) FILTER (WHERE event_type = 'view')        AS views,
+               count(*) FILTER (WHERE event_type = 'add_to_cart') AS carts,
+               count(*) FILTER (WHERE event_type = 'purchase')    AS purchases
+        FROM activity.shopper_events GROUP BY category
+    )
+    SELECT coalesce(board.category, events.category) AS category,
+           board.views AS board_views, events.views AS event_views,
+           board.carts AS board_carts, events.carts AS event_carts,
+           board.purchases AS board_purchases, events.purchases AS event_purchases
+    FROM board FULL JOIN events ON board.category = events.category
+    ORDER BY category
+"""
+SCOREBOARD_MISMATCHES = """
+    WITH recount AS (
+        SELECT category,
+               date_bin(window_end - window_start, event_time, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS window_start,
+               count(*) FILTER (WHERE event_type = 'view')        AS views,
+               count(*) FILTER (WHERE event_type = 'add_to_cart') AS carts,
+               count(*) FILTER (WHERE event_type = 'purchase')    AS purchases
+        FROM activity.shopper_events
+        CROSS JOIN (SELECT window_start, window_end FROM activity.category_scoreboard LIMIT 1) AS size
+        GROUP BY 1, 2
+    )
+    SELECT count(*) AS windows_checked,
+           count(*) FILTER (WHERE board.category IS NULL OR recount.category IS NULL
+                               OR (board.view_count, board.cart_count, board.purchase_count)
+                                  IS DISTINCT FROM (recount.views, recount.carts, recount.purchases)
+                           ) AS windows_not_matching
+    FROM activity.category_scoreboard AS board
+    FULL JOIN recount ON board.category = recount.category AND board.window_start = recount.window_start
+"""
 QUARANTINE_BY_REASON = """
     SELECT quarantine_reason, count(*) AS lines
     FROM activity.quarantined_rows
@@ -67,6 +106,8 @@ SECTIONS = [
     ("Stored tables against the log", STORED_VS_LOGGED),
     ("Unique events by type", EVENTS_BY_TYPE),
     ("Purchases by Finance day (UTC event date)", PURCHASES_BY_DAY),
+    ("Scoreboard totals against the event table, per category", SCOREBOARD_TOTALS),
+    ("Scoreboard windows that differ from a fresh recount of the event table", SCOREBOARD_MISMATCHES),
     ("Quarantined lines by reason", QUARANTINE_BY_REASON),
 ]
 

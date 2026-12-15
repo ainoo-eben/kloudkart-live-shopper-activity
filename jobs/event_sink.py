@@ -2,13 +2,16 @@
 
 Called from the streaming job's foreachBatch. For each micro-batch it stores:
 - every countable event in activity.shopper_events, first copy of an id wins;
+- the scoreboard windows that gained new events, recounted from the event
+  table (scoreboard.py);
 - every uncountable row in activity.quarantined_rows, verbatim with its reason;
 - one row per file in activity.file_ingestion_log, written last.
 
 Why one transaction: if the job dies mid-write, PostgreSQL rolls the whole
 batch back, and Spark re-runs the same batch on restart. Why that re-run is
-harmless: every insert skips rows whose key already exists, so writing a batch
-twice leaves the tables exactly as writing it once.
+harmless: every insert skips rows whose key already exists and the scoreboard
+is recounted, never added to, so writing a batch twice leaves the tables
+exactly as writing it once.
 
 Rows are brought to the driver and sent with COPY. Micro-batches here are
 small (about 80 rows per file, a few files per batch); this choice is revisited
@@ -23,6 +26,8 @@ from dataclasses import dataclass
 
 import psycopg
 from pyspark.sql import Row
+
+from scoreboard import WINDOW_PARAMS, WINDOW_START_SQL, refresh_windows
 
 EVENT_COLUMNS = [
     "event_id", "event_time", "event_type", "category", "session_id", "customer_id",
@@ -53,7 +58,7 @@ INSERT_EVENTS = f"""
     FROM staged_events
     ORDER BY event_id, landed_at, source_file
     ON CONFLICT (event_id) DO NOTHING
-    RETURNING source_file
+    RETURNING source_file, category, {WINDOW_START_SQL} AS window_start
 """
 _quarantine_list = ", ".join(QUARANTINE_COLUMNS)
 INSERT_QUARANTINE = f"""
@@ -87,6 +92,7 @@ class BatchResult:
     inserted: int
     duplicates: int
     quarantined: int
+    windows_changed: int
 
 
 def as_utc(value: dt.datetime | None) -> dt.datetime | None:
@@ -115,8 +121,12 @@ def write_batch(
         cursor.execute(CREATE_STAGING)
         _copy_rows(cursor, "staged_events", EVENT_COLUMNS, events)
         _copy_rows(cursor, "staged_quarantine", QUARANTINE_COLUMNS, quarantined)
-        cursor.execute(INSERT_EVENTS, keys)
-        inserted_by_file = Counter(row[0] for row in cursor.fetchall())
+        cursor.execute(INSERT_EVENTS, {**keys, **WINDOW_PARAMS})
+        inserted_rows = cursor.fetchall()
+        inserted_by_file = Counter(source_file for source_file, _, _ in inserted_rows)
+        # Only windows that gained a new event are recounted: duplicates and
+        # re-sends insert nothing, so they cannot move the scoreboard.
+        windows_changed = refresh_windows(cursor, {(category, start) for _, category, start in inserted_rows})
         cursor.execute(INSERT_QUARANTINE, keys)
         countable_by_file = Counter(row["source_file"] for row in events)
         quarantined_by_file = Counter(row["source_file"] for row in quarantined)
@@ -135,11 +145,11 @@ def write_batch(
             }
             for summary in files
         ])
-    inserted = sum(inserted_by_file.values())
     return BatchResult(
         files=len(files),
         data_rows=sum(summary.data_rows for summary in files),
-        inserted=inserted,
-        duplicates=len(events) - inserted,
+        inserted=len(inserted_rows),
+        duplicates=len(events) - len(inserted_rows),
         quarantined=len(quarantined),
+        windows_changed=windows_changed,
     )
