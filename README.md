@@ -55,6 +55,34 @@ Git Bash on Windows rewrites arguments that look like Unix paths
 `MSYS_NO_PATHCONV=1` in Git Bash; PowerShell and Linux or macOS shells
 need nothing extra.
 
+## Database schema
+
+All tables live in the `activity` schema. The SQL is in `sql/`, one numbered
+file per object, each idempotent, so it is safe to apply on every start.
+
+| Table | Grain | How it stays duplicate-safe |
+|---|---|---|
+| `activity.shopper_events` | One row per unique event | Primary key `event_id`; inserts use `ON CONFLICT DO NOTHING`, so the first copy wins |
+| `activity.quarantined_rows` | One row per distinct rejected line per file | Primary key `(source_file, line_hash)`; the original line is kept with its reason |
+| `activity.category_scoreboard` | One row per category per one-minute event-time window | Primary key `(category, window_start)`; absolute counts are upserted, never added to |
+| `activity.file_ingestion_log` | One row per ingested file | Primary key `source_file`; holds landed and committed times (latency) and a per-file row balance check |
+
+Apply the schema, prove its constraints, and empty the tables (the same
+commands in bash and PowerShell; Git Bash needs `MSYS_NO_PATHCONV=1` in
+front):
+
+```
+docker compose exec spark python3 /opt/kloudkart/jobs/apply_schema.py
+docker compose exec spark python3 /opt/kloudkart/jobs/check_schema.py
+docker compose exec -e CONFIRM_RESET=yes spark python3 /opt/kloudkart/jobs/reset_tables.py
+```
+
+`check_schema.py` runs six checks inside a transaction it rolls back, so it
+leaves no data behind. Latest result: 6 of 6 passed
+(`runs/run_20261215T1105Z_schema_check/query_results/schema_check.md`).
+`reset_tables.py` is destructive and refuses to run without
+`CONFIRM_RESET=yes`.
+
 ## Run the feed
 
 The generator runs on the host and writes CSV micro-batches into `landing/`.
@@ -91,7 +119,12 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `event_generator.py` | Feed simulator (provided, run as shipped) |
 | `jobs/feed_contract.py` | The feed's data contract: parsing, normalisation, quarantine rules and quality flags, shared by every job |
 | `jobs/runtime.py` | Configuration from the environment and the Spark session (local mode sized to the CPU quota, UTC) |
+| `jobs/database.py` | PostgreSQL connection from the standard `PG*` variables; no Spark needed |
+| `jobs/apply_schema.py` | Applies `sql/` in order, in one transaction |
+| `jobs/check_schema.py` | Proves duplicate safety and constraints; rolls back its test rows |
+| `jobs/reset_tables.py` | Empties every pipeline table; guarded by `CONFIRM_RESET=yes` |
 | `jobs/profile_feed.py` | Batch profiling report over the landing folder |
+| `sql/` | One idempotent file per schema object (`001_create_schema.sql` … `005_create_file_ingestion_log.sql`) |
 | `runs/run_log.md` | Index of every deliberate run; each number in a document traces back to a row |
 | `runs/<run id>/query_results/` | Saved outputs that documents cite (raw `.log` files stay local and are git-ignored) |
 | `docs/data_findings.md` | Every feed problem, how it was detected, its effect on Nana's numbers, and how it is handled |
@@ -117,4 +150,5 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 |---|---|---|
 | `docker-compose.yml` | `postgres:16` pinned to `postgres:16.16` | A floating tag can change between runs; 16.16 is the same image digest `postgres:16` resolved to on 2026-12-15 |
 | `docker-compose.yml` | Repaired a comment where two lines had been joined | Readability only |
+| `docker-compose.yml` | `sql/` mounted read-only into the Spark container | The pipeline applies the schema itself at start, so the database reproduces from the feed and `.env` alone |
 | `docker-compose.yml` | `SPARK_CPUS` passed into the Spark container | The CPU quota does not hide the host's 8 cores from the JVM; jobs run `local[SPARK_CPUS]` so Spark does not oversubscribe its 2-CPU quota |
