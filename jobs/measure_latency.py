@@ -10,6 +10,9 @@ Read-only. Prints a markdown report for one run id:
   committed_at);
 - batch sizes and the slowest files.
 
+It is a report, not a gate: it exits 0 whether or not the target was met, and
+says which in its target_met column.
+
     docker compose exec spark python3 /opt/kloudkart/jobs/measure_latency.py <run id>
 """
 
@@ -19,8 +22,8 @@ import sys
 
 from database import connect_database
 from reconcile import print_table
+from settings import FRESHNESS_TARGET_SECONDS as TARGET_SECONDS
 
-TARGET_SECONDS = 30
 WARM_UP_SECONDS = 60
 SLOWEST_FILES_SHOWN = 5
 
@@ -36,7 +39,9 @@ FILES = """
         WHERE run_id = %(run_id)s
     )
 """
-SUMMARY = FILES + """
+SUMMARY = (
+    FILES
+    + """
     SELECT scenario, count(*) AS files,
            round(percentile_cont(0.50) WITHIN GROUP (ORDER BY latency_s)::numeric, 2) AS p50_s,
            round(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_s)::numeric, 2) AS p95_s,
@@ -50,7 +55,10 @@ SUMMARY = FILES + """
     GROUP BY scenario
     ORDER BY files DESC
 """
-BREAKDOWN = FILES + """
+)
+BREAKDOWN = (
+    FILES
+    + """
     SELECT stage,
            round(percentile_cont(0.50) WITHIN GROUP (ORDER BY seconds)::numeric, 2) AS p50_s,
            round(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds)::numeric, 2) AS p95_s,
@@ -64,6 +72,7 @@ BREAKDOWN = FILES + """
     GROUP BY step, stage
     ORDER BY step
 """
+)
 BATCHES = """
     WITH batches AS (
         SELECT batch_id, count(*) AS files, sum(data_rows) AS data_rows
@@ -82,7 +91,9 @@ WINDOW = """
     FROM activity.file_ingestion_log
     WHERE run_id = %(run_id)s
 """
-SLOWEST = FILES + """
+SLOWEST = (
+    FILES
+    + """
     SELECT source_file, batch_id, landed_at,
            round(wait_s::numeric, 2) AS wait_s, round(process_s::numeric, 2) AS process_s,
            round(latency_s::numeric, 2) AS latency_s
@@ -90,6 +101,7 @@ SLOWEST = FILES + """
     ORDER BY latency_s DESC
     LIMIT %(shown)s
 """
+)
 
 REPORT = [
     ("Run window", WINDOW),
@@ -103,11 +115,17 @@ REPORT = [
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit("usage: measure_latency.py <run id>")
-    parameters = {"run_id": sys.argv[1], "target": TARGET_SECONDS,
-                  "warm_up": WARM_UP_SECONDS, "shown": SLOWEST_FILES_SHOWN}
+    parameters = {
+        "run_id": sys.argv[1],
+        "target": TARGET_SECONDS,
+        "warm_up": WARM_UP_SECONDS,
+        "shown": SLOWEST_FILES_SHOWN,
+    }
     print(f"# Latency for {parameters['run_id']}\n")
-    print(f"Target: queryable within {TARGET_SECONDS} s of landing. "
-          f"Warm-up excluded in the second row: first {WARM_UP_SECONDS} s of landings.")
+    print(
+        f"Target: queryable within {TARGET_SECONDS:g} s of landing. "
+        f"Warm-up excluded in the second row: first {WARM_UP_SECONDS} s of landings."
+    )
     with connect_database() as connection:
         for title, sql in REPORT:
             print_table(connection, title, sql, parameters)

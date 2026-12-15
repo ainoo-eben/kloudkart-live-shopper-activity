@@ -130,4 +130,4 @@ what is counted.**
 | An event that lands 30 hours late | Stored, counted in its own minute and UTC day, reported as a late correction landed on a later day | `runs/run_20261215T2245Z_late_data_report/query_results/reconcile.md` |
 | Late events at load-test volume (1,757,685 events) | 2,281 scoreboard windows, 0 differing from a recount of the event table, late events included | Same file |
 | A re-sent copy of a late event | Skipped by its key; its minute is not recounted (ADR-002) | `runs/run_20261215T1936Z_replay_from_archive/query_results/` |
-| A change to the threshold | Only a reporting setting (`SETTLED_AFTER` in `jobs/reconcile.py`); no data, scoreboard or checkpoint changes | `jobs/reconcile.py` |
+| A change to the threshold | Only a reporting setting (`SETTLED_AFTER_SECONDS` in `jobs/settings.py`); no data, scoreboard or checkpoint changes | `jobs/settings.py` |

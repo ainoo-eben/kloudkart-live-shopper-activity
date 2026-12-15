@@ -30,9 +30,20 @@ from pyspark.sql import Row
 from scoreboard import WINDOW_PARAMS, WINDOW_START_SQL, refresh_windows
 
 EVENT_COLUMNS = [
-    "event_id", "event_time", "event_type", "category", "session_id", "customer_id",
-    "product_id", "quantity", "unit_price_ghs", "device", "city", "quality_flags",
-    "source_file", "landed_at",
+    "event_id",
+    "event_time",
+    "event_type",
+    "category",
+    "session_id",
+    "customer_id",
+    "product_id",
+    "quantity",
+    "unit_price_ghs",
+    "device",
+    "city",
+    "quality_flags",
+    "source_file",
+    "landed_at",
 ]
 QUARANTINE_COLUMNS = ["source_file", "line_hash", "raw_line", "quarantine_reason", "event_id", "landed_at"]
 TIMESTAMP_COLUMNS = {"event_time", "landed_at"}
@@ -132,19 +143,22 @@ def write_batch(
         quarantined_by_file = Counter(row["source_file"] for row in quarantined)
         # Written last, so committed_at (clock_timestamp at insert) is within
         # milliseconds of the commit that makes the file's rows queryable.
-        cursor.executemany(INSERT_FILE_LOG, [
-            {
-                **keys,
-                "source_file": summary.source_file,
-                "landed_at": as_utc(summary.landed_at),
-                "data_rows": summary.data_rows,
-                "rows_inserted": inserted_by_file[summary.source_file],
-                "rows_duplicate": countable_by_file[summary.source_file] - inserted_by_file[summary.source_file],
-                "rows_quarantined": quarantined_by_file[summary.source_file],
-                "batch_started_at": batch_started_at,
-            }
-            for summary in files
-        ])
+        cursor.executemany(
+            INSERT_FILE_LOG,
+            [
+                {
+                    **keys,
+                    "source_file": summary.source_file,
+                    "landed_at": as_utc(summary.landed_at),
+                    "data_rows": summary.data_rows,
+                    "rows_inserted": inserted_by_file[summary.source_file],
+                    "rows_duplicate": countable_by_file[summary.source_file] - inserted_by_file[summary.source_file],
+                    "rows_quarantined": quarantined_by_file[summary.source_file],
+                    "batch_started_at": batch_started_at,
+                }
+                for summary in files
+            ],
+        )
     return BatchResult(
         files=len(files),
         data_rows=sum(summary.data_rows for summary in files),

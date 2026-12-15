@@ -1,5 +1,7 @@
 """Prove the schema's duplicate-safety and constraints against the live database.
 
+The checks exercise the tables' keys and constraints directly, and the
+scoreboard through the pipeline's own recount (scoreboard.refresh_windows).
 Every check runs inside one transaction that is rolled back at the end, so the
 tables are left exactly as they were. Exits non-zero if any check fails.
 
@@ -8,6 +10,7 @@ tables are left exactly as they were. Exits non-zero if any check fails.
 
 from __future__ import annotations
 
+import datetime as dt
 import sys
 from collections.abc import Callable
 
@@ -16,6 +19,7 @@ from psycopg import errors
 
 from apply_schema import apply_schema
 from database import connect_database
+from scoreboard import refresh_windows
 
 TEST_RUN_ID = "schema_check"
 TEST_FILE = "events_999999_schema_check.csv"
@@ -39,16 +43,8 @@ VALID_PURCHASE = {
     "source_file": TEST_FILE,
     "run_id": TEST_RUN_ID,
 }
-UPSERT_SCOREBOARD = """
-    INSERT INTO activity.category_scoreboard
-        (category, window_start, window_end, view_count, cart_count, purchase_count)
-    VALUES ('Fashion', '2026-12-15 10:00+00', '2026-12-15 10:01+00', 40, 7, 3)
-    ON CONFLICT (category, window_start) DO UPDATE SET
-        view_count = EXCLUDED.view_count,
-        cart_count = EXCLUDED.cart_count,
-        purchase_count = EXCLUDED.purchase_count,
-        updated_at = clock_timestamp()
-"""
+# The one-minute window that holds VALID_PURCHASE (scoreboard.SCOREBOARD_WINDOW).
+TEST_WINDOW = ("Fashion", dt.datetime(2026, 12, 15, 23, 59, tzinfo=dt.timezone.utc))
 INSERT_FILE_LOG = """
     INSERT INTO activity.file_ingestion_log
         (source_file, landed_at, data_rows, rows_inserted, rows_duplicate, rows_quarantined,
@@ -127,14 +123,24 @@ def check_quarantine_once(connection: psycopg.Connection) -> bool:
     return stored == 1 and unknown_reason
 
 
-def check_scoreboard_absolute_upsert(connection: psycopg.Connection) -> bool:
-    connection.execute(UPSERT_SCOREBOARD)
-    connection.execute(UPSERT_SCOREBOARD)
-    counts = connection.execute(
+def check_scoreboard_recount(connection: psycopg.Connection) -> bool:
+    """The pipeline's recount, run twice for the test event's window: same absolute counts, second run changes nothing."""
+    category, window_start = TEST_WINDOW
+    with connection.cursor() as cursor:
+        refresh_windows(cursor, {TEST_WINDOW})
+        changed_on_rerun = refresh_windows(cursor, {TEST_WINDOW})
+    board = connection.execute(
         "SELECT view_count, cart_count, purchase_count FROM activity.category_scoreboard "
-        "WHERE category = 'Fashion' AND window_start = '2026-12-15 10:00+00'"
+        "WHERE category = %s AND window_start = %s",
+        (category, window_start),
     ).fetchone()
-    return counts == (40, 7, 3)
+    recount = connection.execute(
+        "SELECT count(*) FILTER (WHERE event_type = 'view'), count(*) FILTER (WHERE event_type = 'add_to_cart'), "
+        "count(*) FILTER (WHERE event_type = 'purchase') FROM activity.shopper_events "
+        "WHERE category = %s AND event_time >= %s AND event_time < %s + interval '1 minute'",
+        (category, window_start, window_start),
+    ).fetchone()
+    return changed_on_rerun == 0 and board == recount and board[2] >= 1
 
 
 def check_file_log(connection: psycopg.Connection) -> bool:
@@ -152,7 +158,7 @@ CHECKS: list[tuple[str, Callable[[psycopg.Connection], bool]]] = [
     ("event_date is the UTC date and revenue is quantity x price", check_generated_columns),
     ("invalid type, category, quantity, price, id and missing time are rejected", check_event_constraints),
     ("a quarantined line replayed or re-uploaded is stored once; unknown reasons are rejected", check_quarantine_once),
-    ("a scoreboard window upserted twice keeps the same absolute counts", check_scoreboard_absolute_upsert),
+    ("a scoreboard window recounted twice keeps the same absolute counts", check_scoreboard_recount),
     ("a file logged twice keeps its first row; unbalanced counts are rejected", check_file_log),
 ]
 

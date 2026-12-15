@@ -37,12 +37,15 @@ import urllib.request
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
-LANDING = PROJECT / "landing"
+sys.path.insert(0, str(PROJECT / "jobs"))  # settings.py: shared, needs no Spark or database driver
+from settings import FEED_FILE_GLOB, FEED_FILE_NAME
+from settings import FRESHNESS_TARGET_SECONDS as TARGET_SECONDS
+
 COHORT = "cohort_1"
 
 # Today's normal feed: 26.2 events/s (docs/data_findings.md, baseline run).
 NORMAL_RATE = 26.2
-TRIPLED_RATE = round(NORMAL_RATE * 3)        # the growth Nana expects within a year
+TRIPLED_RATE = round(NORMAL_RATE * 3)  # the growth Nana expects within a year
 # (rate in events/s, flash sale?). The flash-sale flag doubles the rows per file,
 # as a promotion does; above tripling every step keeps it on. Past
 # tripling-plus-flash-sale the rate doubles each step until something breaks,
@@ -60,29 +63,59 @@ STEPS = [
     (6400, True),
     (12800, True),
 ]
-STEP_MINUTES = 3                # long enough for 30+ batches at 5 s per trigger
-TARGET_SECONDS = 30             # the freshness bar
+STEP_MINUTES = 3  # long enough for 30+ batches at 5 s per trigger
+# A step whose backlog is not cleared within 10 minutes (more than three times
+# the step itself) has clearly broken freshness; waiting longer measures nothing new.
 CATCH_UP_TIMEOUT_SECONDS = 600
-GENERATOR_SHORTFALL = 0.9       # achieved under 90% of asked: the generator is the limit
-STATS_INTERVAL_SECONDS = 5
-MAILPIT_API = "http://localhost:8025/api/v1/messages"
+CATCH_UP_POLL_SECONDS = 2  # one small query per poll; fine-grained enough for a seconds-scale catch-up
+GENERATOR_SHORTFALL = 0.9  # achieved under 90% of asked: the generator is the limit
+STATS_INTERVAL_SECONDS = 5  # docker stats itself takes about 2 s per sample
+MAILPIT_TIMEOUT_SECONDS = 5
+MAILPIT_PAGE_SIZE = 1000  # Mailpit returns 50 messages by default; a load test sends far fewer than 1,000
+MEMORY_UNITS_IN_MIB = {"B": 1 / 1024**2, "KiB": 1 / 1024, "MiB": 1.0, "GiB": 1024.0}
 
 ENV = {**os.environ, "MSYS_NO_PATHCONV": "1"}
 
 
-def env_value(name: str) -> str:
-    """A non-secret setting from .env (database and user names only)."""
+def env_value(name: str, default: str | None = None) -> str:
+    """A non-secret setting from .env (names, ports, folders; never the password), else the compose default."""
     for line in (PROJECT / ".env").read_text(encoding="utf-8").splitlines():
         if line.startswith(f"{name}="):
             return line.split("=", 1)[1].strip()
-    raise SystemExit(f"{name} is not set in .env")
+    if default is None:
+        raise SystemExit(f"{name} is not set in .env")
+    return default
+
+
+LANDING = PROJECT / env_value("LANDING_DIR", "./landing")
 
 
 def psql(sql: str) -> list[list[str]]:
     result = subprocess.run(
-        ["docker", "compose", "exec", "-T", "db", "psql", "-U", env_value("POSTGRES_USER"),
-         "-d", env_value("POSTGRES_DB"), "-tA", "-F", "|", "-v", "ON_ERROR_STOP=1"],
-        input=sql, capture_output=True, text=True, env=ENV, cwd=PROJECT, check=True)  # SQL on stdin: no length limit
+        [
+            "docker",
+            "compose",
+            "exec",
+            "-T",
+            "db",
+            "psql",
+            "-U",
+            env_value("POSTGRES_USER"),
+            "-d",
+            env_value("POSTGRES_DB"),
+            "-tA",
+            "-F",
+            "|",
+            "-v",
+            "ON_ERROR_STOP=1",
+        ],
+        input=sql,
+        capture_output=True,
+        text=True,
+        env=ENV,
+        cwd=PROJECT,
+        check=True,
+    )  # SQL on stdin: no length limit
     return [line.split("|") for line in result.stdout.strip().splitlines() if line]
 
 
@@ -92,10 +125,16 @@ def files_not_stored() -> int:
     Stored files stay in landing until the job's next batch archives them, so the
     folder is never empty: what matters is whether any file in it is still waiting.
     """
-    names = [path.name for path in LANDING.glob("events_*.csv")]
+    # The same test as freshness_alert.STORED_AMONG, run through psql because the
+    # host has no database driver. Names go into the SQL text, so each must be
+    # exactly the generator's file-name pattern.
+    names = [path.name for path in LANDING.glob(FEED_FILE_GLOB)]
     if not names:
         return 0
-    quoted = ",".join(f"'{name}'" for name in names)  # names match events_<digits>_<digits>T<digits>.csv
+    unexpected = [name for name in names if not FEED_FILE_NAME.fullmatch(name)]
+    if unexpected:
+        sys.exit(f"unexpected file names in the landing folder: {unexpected[:3]}")
+    quoted = ",".join(f"'{name}'" for name in names)
     stored = psql(f"SELECT count(*) FROM activity.file_ingestion_log WHERE source_file IN ({quoted})")[0][0]
     return len(names) - int(stored)
 
@@ -106,7 +145,7 @@ def wait_caught_up(timeout: float) -> float | None:
     while time.time() - started < timeout:
         if files_not_stored() == 0:
             return time.time() - started
-        time.sleep(2)
+        time.sleep(CATCH_UP_POLL_SECONDS)
     return None
 
 
@@ -115,40 +154,60 @@ class StatsSampler(threading.Thread):
 
     def __init__(self) -> None:
         super().__init__(daemon=True)
-        names = subprocess.run(["docker", "compose", "ps", "--format", "{{.Service}} {{.Name}}"],
-                               capture_output=True, text=True, env=ENV, cwd=PROJECT, check=True).stdout
+        names = subprocess.run(
+            ["docker", "compose", "ps", "--format", "{{.Service}} {{.Name}}"],
+            capture_output=True,
+            text=True,
+            env=ENV,
+            cwd=PROJECT,
+            check=True,
+        ).stdout
         self.names = dict(reversed(line.split()) for line in names.splitlines() if line.split()[0] in ("spark", "db"))
         self.samples: dict[str, list[tuple[float, float]]] = {service: [] for service in self.names.values()}
         self.stop = threading.Event()
 
     def run(self) -> None:
         while not self.stop.is_set():
-            out = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}} {{.MemUsage}}",
-                                  *self.names], capture_output=True, text=True, env=ENV).stdout
+            out = subprocess.run(
+                ["docker", "stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}} {{.MemUsage}}", *self.names],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=ENV,
+            ).stdout
             for line in out.splitlines():
                 name, cpu, memory = line.split(maxsplit=2)
-                used = memory.split("/")[0].strip()
-                mib = float(re.sub(r"[^\d.]", "", used)) * (1024 if used.endswith("GiB") else 1)
+                used = re.fullmatch(r"([\d.]+)\s*([KMG]?i?B)", memory.split("/")[0].strip())
+                if cpu.startswith("--") or used is None:
+                    continue  # a container that is starting or stopping reports no figures
+                mib = float(used.group(1)) * MEMORY_UNITS_IN_MIB[used.group(2)]
                 self.samples[self.names[name]].append((float(cpu.rstrip("%")), mib))
             self.stop.wait(STATS_INTERVAL_SECONDS)
 
     def summary(self, service: str) -> str:
-        values = self.samples.get(service) or [(0.0, 0.0)]
-        cpu = [v[0] for v in values]
-        return f"{statistics.mean(cpu):.0f}% / {max(cpu):.0f}% / {max(v[1] for v in values):.0f} MiB"
+        samples = self.samples.get(service) or [(0.0, 0.0)]
+        cpu = [cpu_percent for cpu_percent, _ in samples]
+        memory = max(mib for _, mib in samples)
+        return f"{statistics.mean(cpu):.0f}% / {max(cpu):.0f}% / {memory:.0f} MiB"
 
 
 def alerts_between(start: float, end: float) -> str:
     try:
-        messages = json.load(urllib.request.urlopen(MAILPIT_API, timeout=5))["messages"]
+        port = env_value("MAILPIT_UI_PORT", "8025")  # the port compose publishes
+        mailpit_api = f"http://localhost:{port}/api/v1/messages?limit={MAILPIT_PAGE_SIZE}"
+        messages = json.load(urllib.request.urlopen(mailpit_api, timeout=MAILPIT_TIMEOUT_SECONDS))["messages"]
     except OSError:
         return "Mailpit unreachable"
-    subjects = [m["Subject"].split("]")[0] + "]" for m in messages
-                if start <= calendar.timegm(time.strptime(m["Created"][:19], "%Y-%m-%dT%H:%M:%S")) <= end]
+    subjects = [
+        message["Subject"].split("]")[0] + "]"
+        for message in messages
+        if start <= calendar.timegm(time.strptime(message["Created"][:19], "%Y-%m-%dT%H:%M:%S")) <= end
+    ]
     return ", ".join(sorted(subjects)) if subjects else "none"
 
 
 def measure(start: float, end: float) -> dict:
+    """Latency of the files that landed in [start, end): measure_latency.SUMMARY's figures, through psql."""
     row = psql(f"""
         SELECT count(*), coalesce(sum(data_rows), 0),
                round(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM committed_at - landed_at))::numeric, 2),
@@ -165,8 +224,18 @@ def measure(start: float, end: float) -> dict:
 def run_step(index: int, rate: float, flash: bool, out_dir: Path) -> dict:
     # A seed of its own for every step and attempt: new events, not re-sent ones.
     cohort = f"{COHORT}-load-{index}-{int(time.time())}"
-    command = [sys.executable, str(PROJECT / "event_generator.py"), "--cohort", cohort, "--out", str(LANDING),
-               "--rate", f"{rate:g}", "--minutes", str(STEP_MINUTES)] + (["--flash-sale"] if flash else [])
+    command = [
+        sys.executable,
+        str(PROJECT / "event_generator.py"),
+        "--cohort",
+        cohort,
+        "--out",
+        str(LANDING),
+        "--rate",
+        f"{rate:g}",
+        "--minutes",
+        str(STEP_MINUTES),
+    ] + (["--flash-sale"] if flash else [])
     sampler = StatsSampler()
     sampler.start()
     start = time.time()
@@ -177,39 +246,70 @@ def run_step(index: int, rate: float, flash: bool, out_dir: Path) -> dict:
     sampler.stop.set()
     sampler.join()
     catch_up = wait_caught_up(CATCH_UP_TIMEOUT_SECONDS)
-    achieved = float(re.search(r"achieved ([\d,]+) events/s", log_path.read_text(encoding="utf-8")).group(1).replace(",", ""))
+    achieved = float(
+        re.search(r"achieved ([\d,]+) events/s", log_path.read_text(encoding="utf-8")).group(1).replace(",", "")
+    )
     result = measure(start, end)
-    result.update(index=index, rate=rate, flash=flash, cohort=cohort, achieved=achieved,
-                  catch_up=catch_up, spark=sampler.summary("spark"), db=sampler.summary("db"),
-                  alerts=alerts_between(start, time.time()),
-                  start=time.strftime("%H:%M:%S", time.gmtime(start)), end=time.strftime("%H:%M:%S", time.gmtime(end)))
+    result.update(
+        index=index,
+        rate=rate,
+        flash=flash,
+        cohort=cohort,
+        achieved=achieved,
+        catch_up=catch_up,
+        spark=sampler.summary("spark"),
+        db=sampler.summary("db"),
+        alerts=alerts_between(start, time.time()),
+        start=time.strftime("%H:%M:%S", time.gmtime(start)),
+        end=time.strftime("%H:%M:%S", time.gmtime(end)),
+    )
     return result
 
 
-def write_report(run_id: str, results_path: Path) -> str:
-    results = [json.loads(line) for line in results_path.read_text(encoding="utf-8").splitlines() if line]
-    running = subprocess.run(["docker", "compose", "exec", "-T", "spark", "pgrep", "-f", "SparkSubmit"],
-                             capture_output=True, env=ENV, cwd=PROJECT)
+def check_ready() -> None:
+    """Exit unless the streaming job is running and no landed file is waiting."""
+    # pgrep exits 1 when no process matches: that is the answer, not an error.
+    running = subprocess.run(
+        ["docker", "compose", "exec", "-T", "spark", "pgrep", "-f", "stream_job.py"],
+        check=False,
+        capture_output=True,
+        env=ENV,
+        cwd=PROJECT,
+    )
     if running.returncode != 0:
         sys.exit("the streaming job is not running: start it first (docs/runbook.md, section 2)")
     if wait_caught_up(CATCH_UP_TIMEOUT_SECONDS) is None:
         sys.exit("files are still waiting in the landing folder: let the job catch up first")
 
-    lines = [f"# Load test {run_id}", "",
-             f"Each step: {STEP_MINUTES} min of feed at the rate asked, then wait until no landed file is "
-             f"waiting to be stored (catch-up: seconds after the feed stopped). Latency covers the files that "
-             f"landed during the step. Container CPU while the feed ran: mean / peak (100% = one CPU; Spark is "
-             f"limited to 2 CPUs), and peak memory.", "",
-             "| step | UTC | asked events/s | flash sale | achieved events/s | files | rows | batches | "
-             "p50 s | p95 s | worst s | files over 30 s | catch-up after step s | Spark CPU / mem | PostgreSQL CPU / mem | alert emails |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    for r in results:
-        catch_up = f"not within {CATCH_UP_TIMEOUT_SECONDS}" if r["catch_up"] is None else f"{r['catch_up']:.0f}"
-        lines.append(f"| {r['index']} | {r['start']}–{r['end']} | {r['rate']:g} | {'yes' if r['flash'] else 'no'} | "
-                     f"{r['achieved']:g} | {r['files']:.0f} | {r['rows']:.0f} | {r['batches']:.0f} | {r['p50']:g} | "
-                     f"{r['p95']:g} | {r['worst']:g} | {r['over_target']:.0f} | "
-                     f"{catch_up} | "
-                     f"{r['spark']} | {r['db']} | {r['alerts']} |")
+
+def write_report(run_id: str, results_path: Path) -> str:
+    results = [json.loads(line) for line in results_path.read_text(encoding="utf-8").splitlines() if line]
+    lines = [
+        f"# Load test {run_id}",
+        "",
+        (
+            f"Each step: {STEP_MINUTES} min of feed at the rate asked, then wait until no landed file is "
+            f"waiting to be stored (catch-up: seconds after the feed stopped). Latency covers the files that "
+            f"landed during the step. Container CPU while the feed ran: mean / peak (100% = one CPU; Spark is "
+            f"limited to 2 CPUs), and peak memory."
+        ),
+        "",
+        (
+            "| step | UTC | asked events/s | flash sale | achieved events/s | files | rows | batches | "
+            "p50 s | p95 s | worst s | files over 30 s | catch-up after step s | Spark CPU / mem | PostgreSQL CPU / mem "
+            "| alert emails |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for step in results:
+        catch_up = f"not within {CATCH_UP_TIMEOUT_SECONDS}" if step["catch_up"] is None else f"{step['catch_up']:.0f}"
+        lines.append(
+            f"| {step['index']} | {step['start']}–{step['end']} | {step['rate']:g} | {'yes' if step['flash'] else 'no'} | "
+            f"{step['achieved']:g} | {step['files']:.0f} | {step['rows']:.0f} | {step['batches']:.0f} | {step['p50']:g} | "
+            f"{step['p95']:g} | {step['worst']:g} | {step['over_target']:.0f} | "
+            f"{catch_up} | "
+            f"{step['spark']} | {step['db']} | {step['alerts']} |"
+        )
     report = "\n".join(lines) + "\n"
     (results_path.parent / "load_test.md").write_text(report, encoding="utf-8")
     return report
@@ -223,17 +323,14 @@ def main() -> None:
     out_dir = PROJECT / "runs" / run_id
     results_path = out_dir / "query_results" / "load_test_steps.jsonl"
     results_path.parent.mkdir(parents=True, exist_ok=True)
-    running = subprocess.run(["docker", "compose", "exec", "-T", "spark", "pgrep", "-f", "SparkSubmit"],
-                             capture_output=True, env=ENV, cwd=PROJECT)
-    if running.returncode != 0:
-        sys.exit("the streaming job is not running: start it first (docs/runbook.md, section 2)")
-    if wait_caught_up(CATCH_UP_TIMEOUT_SECONDS) is None:
-        sys.exit("files are still waiting in the landing folder: let the job catch up first")
+    check_ready()
 
     for index, (rate, flash) in enumerate(STEPS, 1):
         if index < first_step:
             continue
-        print(f"step {index}: {rate:g} events/s{' with flash sale' if flash else ''} for {STEP_MINUTES} min", flush=True)
+        print(
+            f"step {index}: {rate:g} events/s{' with flash sale' if flash else ''} for {STEP_MINUTES} min", flush=True
+        )
         result = run_step(index, rate, flash, out_dir)
         with results_path.open("a", encoding="utf-8") as results_file:
             results_file.write(json.dumps(result) + "\n")

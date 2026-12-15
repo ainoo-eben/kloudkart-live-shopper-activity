@@ -1,0 +1,9 @@
+# Timeline, run_20261215T2316Z_refactor_end_to_end
+2026-12-15T23:16:55Z job started (runbook section 2)
+2026-12-15T23:16:56Z freshness checker started
+2026-12-15T23:17:21Z generator started: 3 minutes, normal rate, fresh seed
+2026-12-15T23:18:22Z job stopped with the runbook's stop command (pkill -f stream_job.py)
+2026-12-15T23:19:22Z job restarted
+2026-12-15T23:20:22Z generator finished
+2026-12-15T23:21:38Z checker and job stopped
+reconcile exit code: 0

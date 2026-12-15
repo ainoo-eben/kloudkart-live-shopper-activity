@@ -4,6 +4,8 @@
 - **Date:** 2026-12-15
 - **Decision owner:** Ebenezer Ainoo
 
+Every throughput and timing figure here was measured on the Spark container limited to 2 CPUs and 4 GB (2 GB driver), on an Intel Core i7-1165G7 host (4 cores, 8 threads, 31.7 GB RAM), Windows 11, Docker Desktop, with PostgreSQL 16.16 in its own container.
+
 ## Context
 
 The feed repeats itself in three ways (`docs/data_findings.md`, F-03):

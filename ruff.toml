@@ -1,0 +1,6 @@
+# Lint and format settings for the pipeline code (jobs/, tools/).
+# py310: the Spark container runs Python 3.10.12, so no 3.11-only syntax.
+target-version = "py310"
+line-length = 120
+src = ["jobs", "tools"]
+extend-exclude = ["event_generator.py"]  # provided by the course, kept as delivered

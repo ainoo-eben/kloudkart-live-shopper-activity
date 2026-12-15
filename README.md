@@ -5,6 +5,40 @@ feed (CSV micro-batches dropped into a folder) into PostgreSQL tables that
 can be queried within 30 seconds, with a per-category scoreboard, safe
 handling of duplicates and late data, and a freshness alert.
 
+**Measured on.** Every throughput and latency figure in this repository was
+measured on one machine: the Spark container limited to 2 CPUs and 4 GB
+(2 GB driver), on an Intel Core i7-1165G7 host (4 cores, 8 threads, 31.7 GB
+RAM), Windows 11, Docker Desktop, with PostgreSQL 16.16 in its own container
+(`runs/run_log.md`).
+
+## Reading order
+
+In the brief's order of deliverables:
+
+1. `docs/data_findings.md`: every problem in the feed, ranked by risk to revenue, with a row-by-row reconciliation.
+2. The pipeline: this README (Setup, Database schema, Streaming job, Scoreboard), `jobs/` and `sql/`.
+3. The decisions: `decisions/ADR-001-…` (writing to PostgreSQL), `ADR-002-…` (duplicate safety), `ADR-003-…` (late data), and `docs/latency_report.md`.
+4. The load test (Load test, below) and `decisions/ADR-004-spark-not-justified-at-this-volume.md`, "Is Spark justified at this volume?".
+5. The freshness alert (Freshness alert, below).
+6. `docs/runbook.md` and the two drills (Operations, below).
+
+## Assumptions
+
+- The simulator runs about 16 times faster than the business (874 purchases in 20 minutes against 4,000 orders a day); load-test rates are at feed scale (`docs/data_findings.md`, Normal feed volume).
+- Finance's day is the UTC calendar date of the event, not of its arrival (F-05).
+- `event_id` identifies one real event; the source system does not re-use ids for new events (ADR-002).
+- A file's modification time is the moment it landed: host, container and database clocks agree within 0.3 s (`docs/latency_report.md`, Method).
+- Rows from Lagos are genuine shoppers; the brief sets no location limit (`docs/data_findings.md`, Looked wrong, is not wrong).
+
+## Known limitations
+
+- The timings are specific to Docker Desktop's shared folders on Windows (`docs/latency_report.md`, Caveats).
+- Recovery from a PostgreSQL outage is written down but not rehearsed (`docs/runbook.md`, section 9).
+- A file read while still being written is caught afterwards by the per-file reconciliation, not prevented (F-12).
+- A late correction can change a settled scoreboard minute or a closed Finance day; it is counted and reported, never dropped (ADR-003).
+- The Kafka stretch was not attempted. The provided Redpanda service and the Kafka jars in `spark/Dockerfile` are left in place, unused.
+- What `docs/data_findings.md` lists under "Could not verify", including agreement with Finance's own figures.
+
 ## Prerequisites
 
 - Docker Desktop with Docker Compose v2 (verified with Docker 29.9.2,
@@ -78,9 +112,10 @@ docker compose exec -e CONFIRM_RESET=yes spark python3 /opt/kloudkart/jobs/reset
 ```
 
 `check_schema.py` runs six checks inside a transaction it rolls back, so it
-leaves no data behind. Latest result: 6 of 6 passed, after quarantine was
-keyed on the line alone
-(`runs/run_20261215T1131Z_ingest_rebuild/query_results/schema_check.md`).
+leaves no data behind; the scoreboard check runs the pipeline's own recount.
+Latest result: 6 of 6 passed; applying the schema twice changed nothing; the
+reset refused without confirmation
+(`runs/run_20261215T2314Z_audit_fixes_verification/query_results/schema_check.md`).
 `reset_tables.py` is destructive and refuses to run without
 `CONFIRM_RESET=yes`.
 
@@ -95,7 +130,8 @@ Once a file's batch has committed, Spark moves the file to
 archive folder), so `landing/` only ever holds files not yet stored. Spark
 lists the whole landing folder on every trigger, and on Docker Desktop's
 shared folder that costs about 2.5 ms per file; without archiving, the
-listing alone would pass 30 seconds after about 8 hours of feed
+listing alone would use up the 24 s of the 30-second budget left after the
+trigger wait and processing, after about 8 hours of feed
 (`docs/latency_report.md`).
 
 The checkpoint (which files are done, and the batch in flight) lives in the
@@ -119,7 +155,8 @@ docker compose exec -e RUN_ID=run_20261215T1131Z_ingest_rebuild spark `
 ```
 
 `RUN_ID` labels every row the run writes; without it, the job names the run
-from its start time. Settings, all optional environment variables:
+from its start time. Settings, all optional: set them in `.env` (compose passes
+them into the container) or with `docker compose exec -e`:
 
 | Variable | Default | Why |
 |---|---|---|
@@ -141,7 +178,8 @@ Measure landed-to-queryable latency for a run (read-only):
 docker compose exec spark python3 /opt/kloudkart/jobs/measure_latency.py <run id>
 ```
 
-Check what the pipeline stored against what the feed delivered (read-only):
+Check what the pipeline stored against what the feed delivered (read-only; it
+ends with `PASSED`, or with `FAILED: <what disagrees>` and exit code 1):
 
 ```
 docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
@@ -195,7 +233,7 @@ event table.
 `jobs/freshness_alert.py` emails the on-call data engineer when landed shopper
 data is not queryable within 30 seconds, and again when it recovers. It runs
 as its own process, not inside the streaming job, so a dead job cannot
-silence its own alert. Start Mailpit (the inbox is http://localhost:8025),
+silence its own alert. Start Mailpit (the inbox is http://localhost:<MAILPIT_UI_PORT>, 8025 by default),
 then the checker:
 
 ```
@@ -210,7 +248,7 @@ docker compose exec spark python3 /opt/kloudkart/jobs/freshness_alert.py
 - the worst landed-to-queryable time of the files committed since the last
   check. A slow job shows up here even when it catches up between checks.
 
-**Settings** (environment variables; the defaults are the values below):
+**Settings** (optional, in `.env` or with `docker compose exec -e`; the defaults are the values below):
 
 | Variable | Default | Why |
 |---|---|---|
@@ -235,7 +273,8 @@ analyst the live dashboard is behind.
 
 | Test | Result | Evidence |
 |---|---|---|
-| Streaming job killed (`kill -9`) at 20:25:53Z during a live feed, restarted at 20:27:56Z | FIRING email at 20:26:25Z (oldest waiting file 34 s old); lag peaked at 147.5 s; the restarted job caught up on 46 files in one batch by 20:28:18Z; CLEARED email at 20:28:55Z after three healthy checks; 2 emails in total for the outage; all 12,607 rows reconciled | `runs/run_20261215T2023Z_freshness_alert/query_results/mailpit_inbox.md`, `freshness_checker_log.txt`, `reconcile.md` |
+| Streaming job killed (`kill -9`) at 20:25:53Z during a live feed, restarted at 20:27:56Z | FIRING email at 20:26:25Z (oldest waiting file 34 s old); lag peaked at 147.5 s; the restarted job caught up on 46 files in one batch by 20:28:18Z (`restart_first_batches.txt`); CLEARED email at 20:28:55Z after three healthy checks; 2 emails in total for the outage; all 12,607 rows reconciled | `runs/run_20261215T2023Z_freshness_alert/query_results/mailpit_inbox.md`, `freshness_checker_log.txt`, `reconcile.md` |
+| After the code audit: job stopped with the runbook's stop command at 23:18:22Z during a live feed, restarted at 23:19:22Z | FIRING email at 23:18:57Z (35 s behind); the 28 waiting files stored in one batch at 23:19:47Z; CLEARED email at 23:20:17Z after three healthy checks; 2 emails; reconcile PASSED over all 10,694 files and 1,780,895 rows | `runs/run_20261215T2316Z_refactor_end_to_end/query_results/timeline.txt`, `alert_transitions.txt`, `mailpit_inbox.txt`, `reconcile.md` |
 
 ## Operations
 
@@ -254,8 +293,9 @@ be deleted. Both drills were rehearsed by following it word for word.
 
 `tools/load_test.py` runs on the host with the streaming job and the freshness
 checker already running (`docs/runbook.md`, section 2). It raises the feed
-rate step by step: today's 26.2 events/s, tripling, tripling plus a flash
-sale, then doubling. Each step runs 3 minutes. The driver records the rate
+rate step by step: today's 26.2 events/s, tripling (79), tripling plus a
+flash sale (158), then 400, 800 and 1,600 events/s, then 2,400 and on up to
+12,800 if freshness still holds. Each step runs 3 minutes. The driver records the rate
 achieved, landed-to-queryable time, container CPU and memory, and alert
 emails, and stops at the first step where freshness breaks.
 
@@ -308,11 +348,13 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 
 | Path | Contents |
 |---|---|
-| `docker-compose.yml`, `spark/Dockerfile` | Runtime: PostgreSQL and the Spark container (provided; PostgreSQL tag pinned) |
+| `docker-compose.yml`, `spark/Dockerfile` | Runtime: PostgreSQL and the Spark container (provided; every image pinned by tag and digest) |
 | `.env.example` | Configuration template, no secrets |
+| `ruff.toml` | Lint and format settings for `jobs/` and `tools/` (Python 3.10, the Spark container's version) |
 | `event_generator.py` | Feed simulator (provided, run as shipped) |
 | `jobs/feed_contract.py` | The feed's data contract: parsing, normalisation, quarantine rules and quality flags, shared by every job |
-| `jobs/runtime.py` | Configuration from the environment and the Spark session (local mode sized to the CPU quota, UTC) |
+| `jobs/settings.py` | Settings every job and tool shares: folders, the feed's file pattern, the freshness target, the settling threshold, the log format; no Spark needed |
+| `jobs/runtime.py` | The Spark session (local mode sized to the CPU quota, UTC) |
 | `jobs/database.py` | PostgreSQL connection from the standard `PG*` variables; no Spark needed |
 | `jobs/apply_schema.py` | Applies `sql/` in order, in one transaction |
 | `jobs/check_schema.py` | Proves duplicate safety and constraints; rolls back its test rows |
@@ -340,7 +382,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | Dimension | Convention |
 |---|---|
 | Document structure | The course house templates: ADR, data findings, client memo, improvement beyond the brief, and measurement report |
-| File names | snake_case (`data_findings.md`, `latency_report.md`, `client_memo.md`, `improvement.md`), except ADRs |
+| File names | snake_case (`data_findings.md`, `latency_report.md`, `runbook.md`), except ADRs |
 | ADR files | `decisions/ADR-00N-short-slug.md`, as the house template requires |
 | Headings | Sentence case, using the template's headings exactly where a template applies |
 | Document voice | First person ("I chose…"), as the templates are written |
@@ -348,15 +390,19 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | Finding ids and severity | `F-01`, `F-02`…; severity Critical, High, Medium or Low, defined in `docs/data_findings.md` |
 | Timestamps | UTC, ISO 8601 (`2026-12-15T09:09:24Z`) |
 | Run IDs | `run_<UTC start YYYYMMDDTHHMMZ>_<purpose>` |
+| Python style | `ruff check jobs tools` and `ruff format jobs tools` (ruff 0.17.7) pass with `ruff.toml`; `event_generator.py` is kept as delivered |
 | Commits | Conventional Commits, one logical change each, with a body when not trivial |
 
 ## Changes to the provided files
 
 | File | Change | Reason |
 |---|---|---|
-| `docker-compose.yml` | `postgres:16` pinned to `postgres:16.16` | A floating tag can change between runs; 16.16 is the same image digest `postgres:16` resolved to on 2026-12-15 |
+| `docker-compose.yml` | `postgres:16` pinned to `postgres:16.16` and its digest | A floating tag can change between runs; the digest is the one `postgres:16` resolved to on 2026-12-15 |
+| `docker-compose.yml`, `spark/Dockerfile` | Redpanda, Mailpit and the Spark base image pinned by digest as well as tag | A re-pushed tag cannot change the runtime under the measurements |
+| `docker-compose.yml` | Optional tunables (`TRIGGER_INTERVAL`, `MAX_FILES_PER_TRIGGER`, `FRESHNESS_*`, `ALERT_*`) passed through from `.env` | Without this, a value set in `.env` never reached the container; unset, the code's default applies |
+| `docker-compose.yml`, `.env.example` | Comments that addressed the student ("your job", "it is graded") or contradicted the checkpoint volume reworded; `.env.example` lists the optional tunables, commented out | The files describe this pipeline as it is |
 | `docker-compose.yml` | Repaired a comment where two lines had been joined | Readability only |
 | `docker-compose.yml` | `sql/` mounted read-only into the Spark container | The pipeline applies the schema itself at start, so the database reproduces from the feed and `.env` alone |
 | `.env.example` | `CHECKPOINT_DIR=spark_checkpoints` instead of `./checkpoints` | The compose file's own option for slow shared folders: the checkpoint on a Docker volume keeps Spark's per-trigger overhead flat instead of adding about 2 s from batch 109 on (`docs/latency_report.md`) |
 | `docker-compose.yml` | `archive/` mounted into the Spark container as `ARCHIVE_DIR` | The streaming job moves committed files there, so the landing folder it lists on every trigger stays small (`docs/latency_report.md`) |
-| `docker-compose.yml` | `SPARK_CPUS` passed into the Spark container | The CPU quota does not hide the host's 8 cores from the JVM; jobs run `local[SPARK_CPUS]` so Spark does not oversubscribe its 2-CPU quota |
+| `docker-compose.yml` | `SPARK_CPUS` passed into the Spark container | The CPU quota does not hide the host's 8 hardware threads from the JVM; jobs run `local[SPARK_CPUS]` so Spark does not oversubscribe its 2-CPU quota |

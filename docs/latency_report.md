@@ -42,12 +42,17 @@ the target after about 8 hours.
 
   Evidence: `runs/run_20261215T1814Z_latency_normal/query_results/clock_check.txt`
   and `folder_visibility_check.txt`.
-- **Runs.** Each configuration ran once on the generator's default normal feed
-  for cohort `cohort_1`: 20 minutes, 399 files, 31,538 rows. Every run started
-  from empty tables, an empty landing folder and a new checkpoint, and the job
-  was already running when the feed began. I report all files and, separately,
-  files after the first minute, when Spark is still warming up. Every run
-  reconciled exactly: 31,538 data rows = 31,040 events + 331 duplicates + 167
+- **Runs.** Each of the three configurations measured (as first built
+  `run_20261215T1814Z_latency_normal`, with archiving
+  `run_20261215T1846Z_latency_archive`, final `run_20261215T1915Z_latency_final`)
+  ran once on the generator's default normal feed for cohort `cohort_1`:
+  20 minutes, 399 files, 31,538 rows. Each of the three started from empty
+  tables, an empty landing folder and a new checkpoint, and the job was already
+  running when the feed began. The two diagnosis runs (1839Z, 1908Z) used short
+  feeds and the replay (1936Z) restarted on existing state; each is described
+  where it is used. I report all files and, separately,
+  files after the first minute, when Spark is still warming up. Each of the
+  three reconciled exactly: 31,538 data rows = 31,040 events + 331 duplicates + 167
   quarantined.
 - **How to reproduce.** Follow `README.md` (Setup, then Streaming job), then:
 
@@ -88,8 +93,8 @@ the first minute.
 ## Before / after
 
 As first built, every file met the target, but the job got slower the longer
-it ran: the five slowest files of the first run all landed in its last three
-minutes. Spark's per-batch timing showed two separate causes. Both come from
+it ran: the five slowest files of the first run all landed in its last four
+minutes (files 340 to 396 of 399). Spark's per-batch timing showed two separate causes. Both come from
 keeping Spark's files on Docker Desktop's shared folder, a Windows folder
 mounted into the Linux container, where every file operation is slow.
 
@@ -125,13 +130,14 @@ mounted into the Linux container, where every file operation is slow.
 | Recording the batch in the checkpoint (`walCommit`), from batch 109 | 144 ms | 20 ms | −86% |
 | Whole trigger, from batch 109 | 3,112 ms | 558 ms | −82% |
 | Latency after the first minute: median / p95 / worst | 4.97 / 7.96 / 10.14 s | 3.05 / 5.32 / 5.60 s | −39% / −33% / −45% |
-| Hours of feed until listing alone uses up the 30 s budget | About 8 | Does not grow | Bounded |
+| Hours of feed until listing alone uses up the 24 s left of the 30 s budget | About 8 | Does not grow | Bounded |
 
 "Before" is `run_20261215T1846Z_latency_archive` for Spark's timings, which
 is the first run that logged them, and `run_20261215T1814Z_latency_normal` for
 latency. "After" is `run_20261215T1915Z_latency_final`. All before and after
 pairs are the same feed on the same machine. Spark's timing for every batch
-of every run is in that run's `query_results/spark_progress_*.md`.
+of every run from 1846Z on is in that run's `query_results/spark_progress_*.md`;
+1814Z ran before the job logged it.
 
 ## Caveats
 
@@ -149,8 +155,8 @@ of every run is in that run's `query_results/spark_progress_*.md`.
   re-processed after a restart (`run_20261215T1936Z_replay_from_archive`
   re-processed none).
 - The archive grows by the whole feed, about 255 MB a day at normal volume
-  (3.5 MB in a 20-minute run: files average 8.8 KB). How long to keep it is an
-  operations decision for the runbook.
+  (3.5 MB in a 20-minute run: files average 8.8 KB). How long to keep it is set
+  in `docs/runbook.md`, section 9.
 - These costs are specific to Docker Desktop's shared folders on Windows. On a
   Linux host or a cloud file system the numbers would differ. Listing an
   ever-growing folder, though, is slow on any file system, so archiving is

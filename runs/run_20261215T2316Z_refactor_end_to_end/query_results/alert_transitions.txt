@@ -1,0 +1,10 @@
+2026-12-15 23:18:57,193 WARNING freshness_alert FIRING: alert sent to data-oncall@kloudkart.example
+2026-12-15 23:19:07,175 INFO freshness_alert check state=FIRING lag=45.1s waiting=15 oldest_waiting=45.1s committed=0 worst_committed=0.0s
+2026-12-15 23:19:17,184 INFO freshness_alert check state=FIRING lag=55.1s waiting=19 oldest_waiting=55.1s committed=0 worst_committed=0.0s
+2026-12-15 23:19:27,188 INFO freshness_alert check state=FIRING lag=65.1s waiting=22 oldest_waiting=65.1s committed=0 worst_committed=0.0s
+2026-12-15 23:19:37,198 INFO freshness_alert check state=FIRING lag=75.2s waiting=25 oldest_waiting=75.2s committed=0 worst_committed=0.0s
+2026-12-15 23:19:47,197 INFO freshness_alert check state=FIRING lag=76.7s waiting=1 oldest_waiting=0.9s committed=28 worst_committed=76.7s
+2026-12-15 23:19:57,202 INFO freshness_alert check state=FIRING lag=5.2s waiting=1 oldest_waiting=1.8s committed=3 worst_committed=5.2s
+2026-12-15 23:20:07,212 INFO freshness_alert check state=FIRING lag=6.6s waiting=0 oldest_waiting=0.0s committed=4 worst_committed=6.6s
+2026-12-15 23:20:17,222 INFO freshness_alert check state=FIRING lag=6.0s waiting=1 oldest_waiting=0.8s committed=3 worst_committed=6.0s
+2026-12-15 23:20:17,229 WARNING freshness_alert CLEARED: recovery sent to data-oncall@kloudkart.example after firing since 2026-12-15 23:18:57.172884+00:00

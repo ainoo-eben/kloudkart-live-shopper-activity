@@ -15,12 +15,13 @@ import logging
 
 from database import connect_database
 from scoreboard import SCOREBOARD_WINDOW, rebuild_all
+from settings import setup_logging
 
 log = logging.getLogger("rebuild_scoreboard")
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    setup_logging()
     with connect_database() as connection:
         windows = rebuild_all(connection)
     log.info("rebuilt %d scoreboard windows of %s from activity.shopper_events", windows, SCOREBOARD_WINDOW)

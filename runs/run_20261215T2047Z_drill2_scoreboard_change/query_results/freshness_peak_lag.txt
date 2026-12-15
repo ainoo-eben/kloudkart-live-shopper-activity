@@ -1,0 +1,3 @@
+Excerpt from freshness_alert.log (git-ignored raw log): the highest lag of the drill, from every check of the run (no check exceeded the 30 s bar, so no alert).
+2026-12-15 20:50:19,296 INFO freshness_alert check state=OK lag=22.5s waiting=2 oldest_waiting=4.8s committed=6 worst_committed=22.5s
+checks in the run: 52; checks over 30 s: 0

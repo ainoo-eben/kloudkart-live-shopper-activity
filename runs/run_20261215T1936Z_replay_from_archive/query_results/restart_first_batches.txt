@@ -1,0 +1,10 @@
+Excerpt from stream_job.log and replay_generator.log (git-ignored raw logs): the job restarted on its checkpoint at 19:36:38Z and ran no batch until the replayed files landed; the first batch, 240, holds replayed files only (0 inserted).
+2026-12-15 19:36:38,876 INFO shopper_events_ingest run=run_20261215T1936Z_replay_from_archive starting: landing=/opt/kloudkart/landing checkpoint=/opt/kloudkart/checkpoints/shopper_events_ingest archive=/opt/kloudkart/archive trigger=5 seconds max_files=100
+2026-12-15 19:37:06,621 INFO shopper_events_ingest run=run_20261215T1936Z_replay_from_archive batch=240 files=9 rows=801 inserted=0 duplicates=797 quarantined=4 windows=0 seconds=5.40
+2026-12-15 19:37:08,621 INFO shopper_events_ingest run=run_20261215T1936Z_replay_from_archive batch=241 files=16 rows=1134 inserted=0 duplicates=1131 quarantined=3 windows=0 seconds=1.54
+2026-12-15 19:37:11,677 INFO shopper_events_ingest run=run_20261215T1936Z_replay_from_archive batch=242 files=8 rows=620 inserted=0 duplicates=617 quarantined=3 windows=0 seconds=1.45
+
+replay_generator.log, first lines:
+re-uploading 198 file(s) that already landed once
+  events_000201_20261215T192549.csv  ->  events_000399_20261215T193656.csv
+  events_000202_20261215T192552.csv  ->  events_000400_20261215T193656.csv

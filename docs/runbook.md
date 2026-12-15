@@ -28,7 +28,7 @@ landing/ ──► streaming job (Spark, in the "spark" container) ──► Pos
    ▼
 archive/opt/kloudkart/landing/   files already stored, moved there by the job
 
-freshness checker (own process) ──► email to data-oncall@kloudkart.example (Mailpit: http://localhost:8025)
+freshness checker (own process) ──► email to data-oncall@kloudkart.example (Mailpit: http://localhost:<MAILPIT_UI_PORT>)
 ```
 
 Three facts make recovery safe:
@@ -59,14 +59,14 @@ The first batch takes about 6 s while Spark warms up.
 Stop the job. This is safe at any moment, for the reasons in section 1:
 
 ```bash
-docker compose exec spark pkill -f SparkSubmit
+docker compose exec spark pkill -f stream_job.py
 ```
 
 Check that it is running. You should see a `spark-submit … stream_job.py` line;
 no output means it is not running:
 
 ```bash
-docker compose exec spark pgrep -af SparkSubmit
+docker compose exec spark pgrep -af stream_job.py
 ```
 
 Read its last batches:
@@ -96,7 +96,7 @@ docker compose exec db psql -U kloudkart -d kloudkart -c "SELECT max(committed_a
 
 | What you see | Healthy | Slow | Stuck | Dead |
 |---|---|---|---|---|
-| `pgrep -af SparkSubmit` | A line | A line | A line | Nothing |
+| `pgrep -af stream_job.py` | A line | A line | A line | Nothing |
 | New `batch=` lines while the feed runs | Every 5 s | Every 5 s or later | None | None |
 | Files in `landing/` (`ls landing \| wc -l`) | 0–3 | Growing slowly | Growing by one every 3 s | Growing by one every 3 s |
 | `triggerExecution` in `progress` lines | Under 1,000 ms | Several seconds | No new lines | No new lines |
@@ -135,7 +135,7 @@ one email when it fires, one `[CLEARED]` email when it has been healthy for
 **Goal:** bring the job back and prove that nothing was lost and nothing was
 counted twice.
 
-1. **Confirm it is dead.** `pgrep -af SparkSubmit` prints nothing.
+1. **Confirm it is dead.** `pgrep -af stream_job.py` prints nothing.
 2. **Do not touch** the checkpoint, the landing folder or the tables. The
    checkpoint is what lets the job finish the batch it was in.
 3. **See what was in flight.** Spark records a batch's files before
@@ -248,6 +248,9 @@ docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
 | Scoreboard totals against the event table | Each pair of columns equal |
 | Scoreboard windows that differ from a fresh recount | `windows_not_matching` = 0 |
 
+The report ends with `PASSED`, or with `FAILED:` and what disagrees, and then
+exits with code 1.
+
 `quarantine_lines_stored` can be lower than `quarantine_rows_logged`. A bad line
 that arrives twice, re-sent or re-run, is logged twice but stored once.
 
@@ -274,7 +277,7 @@ plus the last batch's files, and the sink skips anything already stored.
 Archived files are not re-read; they are already stored.
 
 ```bash
-docker compose exec spark pkill -f SparkSubmit
+docker compose exec spark pkill -f stream_job.py
 docker compose exec spark rm -rf /opt/kloudkart/checkpoints/shopper_events_ingest
 ```
 
@@ -288,9 +291,13 @@ archive once it is stored. A file moved by hand before that is never stored.
   `duplicates` rises and the event and scoreboard totals do not.
 - **Re-sending files on purpose** to re-test it:
   `python event_generator.py --replay ./archive/opt/kloudkart/landing --out ./landing`.
-- **The archive grows** by about 255 MB a day at normal volume. Deleting
-  archived files never changes the tables, but anything deleted can no longer
-  be re-read for a backfill.
+- **The archive grows** by about 255 MB a day at normal volume. Keep 35 days
+  of it (one Finance month plus a margin for its close, about 9 GB): long
+  enough to re-read any file Finance or a reconciliation questions within the
+  month. Deleting archived files never changes the tables, but anything deleted
+  can no longer be re-read for a backfill. Once a week, from the project folder
+  (bash):
+  `find archive/opt/kloudkart/landing -name 'events_*.csv' -mtime +35 -delete`.
 - **PostgreSQL was down.** A batch that cannot reach the database fails, and
   the job stops. Start PostgreSQL (`docker compose up -d db`), then start the
   job: it re-runs the failed batch (section 5). Not rehearsed: the drills

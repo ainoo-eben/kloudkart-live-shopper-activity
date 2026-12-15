@@ -1,4 +1,4 @@
-# ADR-004: Spark is not justified at this volume; a single Python process is the right size
+# ADR-004: Is Spark justified at this volume? No: a single Python process is the right size
 
 - **Status:** Accepted
 - **Date:** 2026-12-15
@@ -62,8 +62,9 @@ Spark's parallelism is not what delivers the throughput.
 feed contract in plain Python, one process, no Spark, on the same container
 cleaned **6,829 rows per second on one core**. It used the same rules, the
 same constants and the same order of checks. Over all 10,589 archived files
-it produced exactly the pipeline's results: 1,768,022 data rows and 9,615
-quarantined rows.
+(the load test's other 45 files were still in the landing folder: Spark
+archives a batch's files when the next batch commits) it produced exactly the
+pipeline's results: 1,768,022 data rows and 9,615 quarantined rows.
 
 ## Decision
 

@@ -1,0 +1,4 @@
+Mailpit inbox, newest first (from http://localhost:8025/api/v1/messages):
+2026-12-15T23:20:17Z [CLEARED] Kloud Kart shopper data is fresh again (6 s behind)
+2026-12-15T23:18:57Z [FIRING] Kloud Kart shopper data is 35 s behind (bar 30 s)
+2026-12-15T22:30:09Z [CLEARED] Kloud Kart shopper data is fresh again (0 s behind)
