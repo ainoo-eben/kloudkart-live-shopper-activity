@@ -18,17 +18,18 @@ from pathlib import Path
 import psycopg
 
 from database import SQL_DIR, connect_database
+from settings import setup_logging
 
 SCHEMA_FILE_PATTERN = "[0-9][0-9][0-9]_*.sql"
 
 log = logging.getLogger("apply_schema")
 
 
-def schema_files(sql_dir: str = SQL_DIR) -> list[Path]:
+def schema_files() -> list[Path]:
     """The numbered schema files, in the order they must run."""
-    files = sorted(Path(sql_dir).glob(SCHEMA_FILE_PATTERN))
+    files = sorted(Path(SQL_DIR).glob(SCHEMA_FILE_PATTERN))
     if not files:
-        raise FileNotFoundError(f"no schema files matching {SCHEMA_FILE_PATTERN} in {sql_dir}")
+        raise FileNotFoundError(f"no schema files matching {SCHEMA_FILE_PATTERN} in {SQL_DIR}")
     return files
 
 
@@ -43,7 +44,7 @@ def apply_schema(connection: psycopg.Connection) -> list[str]:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    setup_logging()
     with connect_database() as connection:
         for name in apply_schema(connection):
             log.info("applied %s", name)

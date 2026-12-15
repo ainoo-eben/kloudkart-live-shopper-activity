@@ -15,6 +15,7 @@ import os
 import sys
 
 from database import connect_database
+from settings import setup_logging
 
 CONFIRMATION_VARIABLE = "CONFIRM_RESET"
 CONFIRMATION_VALUE = "yes"
@@ -29,7 +30,7 @@ log = logging.getLogger("reset_tables")
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    setup_logging()
     if os.environ.get(CONFIRMATION_VARIABLE) != CONFIRMATION_VALUE:
         log.error("refusing to empty tables: set %s=%s to confirm", CONFIRMATION_VARIABLE, CONFIRMATION_VALUE)
         return 1

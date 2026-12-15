@@ -3,8 +3,9 @@
 Database access lives in database.py, which does not need Spark, so the schema
 and reset scripts run with plain python3.
 
-All tunables are read from the container environment, which docker-compose.yml
-fills from .env. Nothing here holds a credential.
+Paths and other shared settings live in settings.py. All tunables are read from
+the container environment, which docker-compose.yml fills from .env. Nothing
+here holds a credential.
 """
 
 from __future__ import annotations
@@ -13,12 +14,9 @@ import os
 
 from pyspark.sql import SparkSession
 
-LANDING_DIR = os.environ.get("LANDING_DIR", "/opt/kloudkart/landing")
-CHECKPOINT_DIR = os.environ.get("CHECKPOINT_DIR", "/opt/kloudkart/checkpoints")
-ARCHIVE_DIR = os.environ.get("ARCHIVE_DIR", "/opt/kloudkart/archive")
-
-# Matches the container's CPU quota (SPARK_CPUS in .env). local[*] would use the
-# 8 host cores the JVM can see and oversubscribe the 2-CPU quota.
+# Matches the container's CPU quota (SPARK_CPUS in .env). local[*] would use
+# every host core the JVM can see (8 threads on the test machine) and
+# oversubscribe the 2-CPU quota.
 SPARK_CPUS = int(os.environ.get("SPARK_CPUS", "2"))
 
 # Few, small micro-batches: one shuffle partition per core avoids the default 200

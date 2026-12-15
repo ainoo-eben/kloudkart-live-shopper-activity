@@ -20,9 +20,21 @@ from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
+from settings import HEADER_FIRST_FIELD
+
 FEED_COLUMNS = [
-    "event_id", "event_time", "session_id", "customer_id", "product_id",
-    "category", "event_type", "quantity", "unit_price", "currency", "device", "city",
+    "event_id",
+    "event_time",
+    "session_id",
+    "customer_id",
+    "product_id",
+    "category",
+    "event_type",
+    "quantity",
+    "unit_price",
+    "currency",
+    "device",
+    "city",
 ]
 # Some batches carry one extra trailing column (an A/B test label). It is valid
 # and is ignored; the row's twelve contract columns are unaffected.
@@ -30,10 +42,10 @@ OPTIONAL_TRAILING_COLUMNS = ["ab_variant"]
 EXPECTED_FIELD_COUNT = len(FEED_COLUMNS)
 MAX_FIELD_COUNT = EXPECTED_FIELD_COUNT + len(OPTIONAL_TRAILING_COLUMNS)
 
-# Header lines are recognised by content, not position: about 2% of files have
-# no header, so reading with header=true would silently discard one real event
-# from each of those files.
-HEADER_FIRST_FIELD = "event_id"
+# Header lines are recognised by content, not position (HEADER_FIRST_FIELD, in
+# settings.py so the plain-Python counters share it): about 2% of files have no
+# header, so reading with header=true would silently discard one real event from
+# each of those files.
 
 # Quoted fields may contain commas ("Accra, Greater Accra"). They are collapsed to
 # a single character before counting separators, so the count is quote-aware.
@@ -82,23 +94,22 @@ CEDIS_PATTERN = r"^\d+(\.\d{1,2})?$"
 PESEWAS_PATTERN = r"^\d+$"
 PESEWAS_PER_CEDI = 100
 
-RAW_SCHEMA = T.StructType(
-    [T.StructField(name, T.StringType()) for name in FEED_COLUMNS + OPTIONAL_TRAILING_COLUMNS]
-)
+RAW_SCHEMA = T.StructType([T.StructField(name, T.StringType()) for name in FEED_COLUMNS + OPTIONAL_TRAILING_COLUMNS])
 
 
 # --------------------------------------------------------------------- reading
+def line_columns(text: DataFrame) -> DataFrame:
+    """Shape a text read (batch or streaming) into non-blank lines with their file and landing time."""
+    return text.select(
+        F.col("value").alias("raw_line"),
+        F.col("_metadata.file_name").alias("source_file"),
+        F.col("_metadata.file_modification_time").alias("landed_at"),
+    ).filter(F.trim("raw_line") != "")
+
+
 def read_feed_lines(spark: SparkSession, landing_dir: str) -> DataFrame:
     """Every non-blank line of every landed file, with its file and landing time."""
-    return (
-        spark.read.text(landing_dir)
-        .select(
-            F.col("value").alias("raw_line"),
-            F.col("_metadata.file_name").alias("source_file"),
-            F.col("_metadata.file_modification_time").alias("landed_at"),
-        )
-        .filter(F.trim("raw_line") != "")
-    )
+    return spark.read.text(landing_dir).transform(line_columns)
 
 
 def split_fields(lines: DataFrame) -> DataFrame:
@@ -188,7 +199,11 @@ def apply_contract(fields: DataFrame) -> DataFrame:
     quarantine_reason is NULL for a countable event.
     """
     typed = fields.select(
-        "raw_line", "source_file", "landed_at", "field_count", "raw",
+        "raw_line",
+        "source_file",
+        "landed_at",
+        "field_count",
+        "raw",
         blank_to_null(F.col("raw.event_id")).alias("event_id"),
         parse_event_time(F.col("raw.event_time")).alias("event_time"),
         blank_to_null(F.col("raw.session_id")).alias("session_id"),
