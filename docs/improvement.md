@@ -23,7 +23,7 @@ rate?
 | `carts_last_30_min`, `purchases_last_30_min` | Cart adds and purchases in the last 30 minutes |
 | `purchases_per_cart_last_30_min` | Purchases per cart add, last 30 minutes |
 | `purchases_per_cart_previous_2_h` | The same rate over the two hours before that: the category's own usual |
-| `signal` | `carts not converting`, `normal`, or `too few carts to judge` |
+| `signal` | `carts not converting`, `normal`, `too few carts to judge` (the last 30 minutes are too thin), or `no usual rate to compare yet` (the two hours before are too thin) |
 
 It reads only the scoreboard, so it inherits the scoreboard's guarantees.
 Re-sent files, late events and a crashed job cannot make it count anything
@@ -33,12 +33,21 @@ twice (ADR-002).
 reasons):
 
 - **30-minute window.** At today's real volume, a category gets about 96
-  cart adds in 30 minutes. At the usual rate of 0.225 purchases per cart add
-  (the same in all four categories in the stored data), chance alone drops a
-  normal half hour below half that rate in under 1% of checks. A 15-minute
-  window would raise a false signal in about 4% (Poisson estimate).
-- **At least 80 cart adds.** Below that, the view says "too few carts to
-  judge" instead of guessing.
+  cart adds in 30 minutes: 1.64 events per second (the feed's 26.2 divided
+  by 16, `docs/data_findings.md`) × 1,800 seconds × 13.1% cart adds (section
+  5 of the evidence file below) ÷ 4 categories. The smallest category,
+  Groceries (23.0% of events), gets about 89. At the usual rate of 0.225
+  purchases per cart add (the same in all four categories in the stored
+  data), chance alone drops a normal half hour below half that rate in 0.5%
+  of checks (1.1% for Groceries). A 15-minute window would raise a false
+  signal in about 4% (Poisson estimate).
+- **At least 80 cart adds in each period.** Below that, the view names the
+  thin period instead of guessing: "too few carts to judge" for the last 30
+  minutes, "no usual rate to compare yet" for the two hours before, as on a
+  fresh database
+  (`runs/run_20261215T2342Z_clean_reproduction/query_results/cart_conversion_watch.txt`).
+  80 sits under the smallest category's 89, so every category is judged at
+  today's volume.
 - **Half the usual rate.** No ordinary half hour falls that far, and a drop
   that size is worth acting on during a sale.
 
@@ -69,9 +78,9 @@ reasons):
 
 ## What it cost
 
-- **Build:** one SQL file of 58 lines, plus its demonstration.
+- **Build:** one SQL file of 70 lines, plus its demonstration.
 - **Run:** nothing stored and no new process. The view computes on demand
-  from the scoreboard in 0.6 ms
+  from the scoreboard in 0.65 ms
   (`EXPLAIN ANALYZE`, in the same evidence file).
 - **Limits:**
   - It compares with the previous two hours. If a sale starts badly and
