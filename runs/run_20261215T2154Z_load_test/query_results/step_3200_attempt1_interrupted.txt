@@ -1,0 +1,7 @@
+First attempt at 3,200 events/s with flash sale (22:13:05-22:16:05 UTC). The driver crashed in its own catch-up check (command line too long), so CPU was not recorded; the job kept running and stored every file. Files landed in that window:
+
+ files |  rows  |        first_landed        |        last_landed         |        last_committed         | p50_s | p95_s | worst_s | files_over_30s 
+-------+--------+----------------------------+----------------------------+-------------------------------+-------+-------+---------+----------------
+  3400 | 576071 | 2026-12-15 22:13:05.832+00 | 2026-12-15 22:16:05.801+00 | 2026-12-15 22:19:28.887771+00 | 104.4 | 199.3 |   207.8 |           2941
+(1 row)
+

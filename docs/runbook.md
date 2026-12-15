@@ -77,8 +77,9 @@ docker compose exec spark sh -c "grep 'batch=' /tmp/stream_job.log | tail -n 6"
 
 Each batch logs two lines:
 
-- `batch=… files=… rows=… inserted=… duplicates=… quarantined=… windows=… seconds=…`
-  says what was stored;
+- `batch=… files=… rows=… inserted=… duplicates=… quarantined=… windows=… seconds=… spark_seconds=… write_seconds=…`
+  says what was stored, and how long Spark (reading and cleaning) and the
+  PostgreSQL transaction took;
 - `progress batch=… duration_ms=…` gives Spark's timing for that batch:
   - `latestOffset`: listing the landing folder;
   - `walCommit` and `commitOffsets`: writing the checkpoint;

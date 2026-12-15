@@ -111,9 +111,9 @@ the bad field to empty, and flag it.
   - A scoreboard that waited for no late data would miss 1,452 events.
 - **What I did about it:**
   - Daily totals use event time.
-  - The scoreboard accepts events up to a lateness threshold, defended in the late-data ADR; 99.58% of events arrive within 30 minutes.
-  - Later events, including 3 purchases worth GHS 4,987.70 that arrived over 30 minutes late, still enter the event table and the daily total, and are counted separately as late.
-- **Residual risk:** an event later than the threshold changes the daily total after the scoreboard window has closed. The two then differ by exactly the late count, which is reported.
+  - The scoreboard counts every event in the minute it happened, however late it lands; no event is dropped for lateness (`decisions/ADR-003-count-late-events-and-settle-minutes-after-30-minutes.md`).
+  - A minute is settled 30 minutes after it ends; 99.58% of events arrive within 30 minutes. The 131 later events, including 3 purchases worth GHS 4,987.70, are late corrections: counted like any other event and reported by `jobs/reconcile.py`.
+- **Residual risk:** a late correction changes a settled minute, and an event up to 30 hours late changes a closed Finance day. The reconcile report shows how many events did so and their value.
 
 ### F-06: Headerless files — Severity: High
 

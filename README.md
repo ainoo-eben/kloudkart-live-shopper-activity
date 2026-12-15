@@ -126,11 +126,14 @@ from its start time. Settings, all optional environment variables:
 | `TRIGGER_INTERVAL` | `5 seconds` | A file waits at most one interval before its batch starts; 5 s is a sixth of the 30-second budget |
 | `MAX_FILES_PER_TRIGGER` | `100` | Bounds a catch-up batch after a restart or a re-upload, so freshness recovers in steps |
 
-Every batch logs two lines: what it stored (`batch=… files rows inserted
-duplicates quarantined windows seconds`) and Spark's own timing of it
-(`progress batch=… duration_ms=…`: `latestOffset` is the folder listing,
-`walCommit` and `commitOffsets` the checkpoint writes, `addBatch` the
-processing and database write).
+Every batch logs two lines:
+- what it stored, and where the batch's time went: `batch=… files rows
+  inserted duplicates quarantined windows seconds spark_seconds write_seconds`.
+  `spark_seconds` is reading and cleaning; `write_seconds` is the PostgreSQL
+  transaction;
+- Spark's own timing of it: `progress batch=… duration_ms=…`. `latestOffset`
+  is the folder listing, `walCommit` and `commitOffsets` are the checkpoint
+  writes, and `addBatch` is the two together.
 
 Measure landed-to-queryable latency for a run (read-only):
 
@@ -164,6 +167,12 @@ totals (`jobs/scoreboard.py`). So the scoreboard is exactly as duplicate-safe
 as the event table: a duplicate or re-sent row inserts no event and touches no
 window, and a late event recounts the minute it happened in, however late it
 arrives.
+
+No event is dropped for lateness. A minute is settled 30 minutes after it
+ends; an event that lands later is a late correction, counted like any other
+and reported by `reconcile.py` (events, purchases and revenue by lateness).
+Why 30 minutes, and why not a Spark watermark:
+`decisions/ADR-003-count-late-events-and-settle-minutes-after-30-minutes.md`.
 
 Rebuild it from history at any time, also while the job runs (one
 transaction; readers never see a half-built scoreboard):
@@ -241,6 +250,26 @@ be deleted. Both drills were rehearsed by following it word for word.
 | 1: job killed (`kill -9`) at the moment its database transaction was open | The in-flight batch had committed in PostgreSQL but not in Spark's checkpoint; on restart it re-ran with the same files and inserted nothing. All 120 files and 9,501 rows the feed delivered are stored, each file with its exact row count; scoreboard 0 mismatches | `runs/run_20261215T2039Z_drill1_job_killed/query_results/` |
 | 2: scoreboard switched from 1-minute to 5-minute windows during a live feed, then rolled back | Checkpoint kept; history rebuilt from the event table in one transaction; events identical before and after; 0 windows of the old size left; totals equal the event table; 0 mismatches after the switch and after the rollback; no alert | `runs/run_20261215T2047Z_drill2_scoreboard_change/query_results/` |
 
+## Load test
+
+`tools/load_test.py` runs on the host with the streaming job and the freshness
+checker already running (`docs/runbook.md`, section 2). It raises the feed
+rate step by step: today's 26.2 events/s, tripling, tripling plus a flash
+sale, then doubling. Each step runs 3 minutes. The driver records the rate
+achieved, landed-to-queryable time, container CPU and memory, and alert
+emails, and stops at the first step where freshness breaks.
+
+```
+python tools/load_test.py <run id>
+```
+
+Result (`runs/run_20261215T2154Z_load_test/query_results/load_test.md`): the
+30-second bar held up to 1,600 events/s (p95 9.32 s), about 61 times today's
+feed, and broke at 2,400 (p95 146.75 s). The generator reached every rate
+asked, and no alert fired until the breaking step. What that means for the
+choice of Spark is in
+`decisions/ADR-004-spark-not-justified-at-this-volume.md`.
+
 ## Run the feed
 
 The generator runs on the host and writes CSV micro-batches into `landing/`.
@@ -295,11 +324,16 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `jobs/event_sink.py` | Writes one micro-batch to PostgreSQL in one transaction, duplicate-safely, and refreshes the scoreboard windows it touched |
 | `jobs/scoreboard.py` | Scoreboard window rule and the SQL that recounts windows from the event table |
 | `jobs/rebuild_scoreboard.py` | Rebuilds the whole scoreboard from the event table in one transaction |
-| `jobs/reconcile.py` | Read-only reconciliation: the feed's files and rows against the per-file log, stored data against the log, and every scoreboard window against a recount |
+| `jobs/benchmark_plain_python.py` | The feed contract in plain Python without Spark: the simpler design's cleaning speed, checked against the pipeline's results |
+| `jobs/reconcile.py` | Read-only reconciliation: the feed's files and rows against the per-file log, stored data against the log, every scoreboard window against a recount, and events by lateness |
 | `sql/` | One idempotent file per schema object (`001_create_schema.sql` … `005_create_file_ingestion_log.sql`) |
 | `runs/run_log.md` | Index of every deliberate run; each number in a document traces back to a row |
 | `runs/<run id>/query_results/` | Saved outputs that documents cite (raw `.log` files stay local and are git-ignored) |
 | `docs/data_findings.md` | Every feed problem, how it was detected, its effect on Nana's numbers, and how it is handled |
+| `docs/latency_report.md` | Measured landed-to-queryable time, and the two fixes that keep it flat |
+| `docs/runbook.md` | For the on-call engineer: operating the pipeline and recovering from both incident drills |
+| `decisions/` | Architecture decision records: ADR-001 how batches are written to PostgreSQL, ADR-002 duplicate safety, ADR-003 late data, ADR-004 whether Spark is justified |
+| `tools/load_test.py` | Host-side load test driver: rising feed rates, latency, container CPU and alerts per step |
 
 ## Conventions
 
