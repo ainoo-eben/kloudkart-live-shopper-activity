@@ -21,7 +21,7 @@
 
 services:
   db:
-    image: postgres:16
+    image: postgres:16.16    # pinned: same digest the provided postgres:16 tag resolved to on 2026-12-15
     container_name: kloudkart_analytics
     environment:
       POSTGRES_DB:       ${POSTGRES_DB:-kloudkart}
@@ -68,6 +68,9 @@ services:
       CHECKPOINT_DIR: /opt/kloudkart/checkpoints
       KAFKA_BOOTSTRAP: redpanda:9092
       SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-2g}
+      # The CPU quota above does not hide the host's cores from the JVM (nproc
+      # reports 8), so jobs size local[N] from this value instead of local[*].
+      SPARK_CPUS: ${SPARK_CPUS:-2}
       PYSPARK_PYTHON: python3
     # LANDING_DIR and CHECKPOINT_DIR are folders on your machine by default.
     # On Windows and macOS, Docker Desktop's shared folders are much slower
@@ -76,7 +79,8 @@ services:
     # either one inside Docker instead, set it in .env to the volume name
     # (LANDING_DIR=spark_landing, CHECKPOINT_DIR=spark_checkpoints) and, for
     # the landing volume, run the generator in the container:
-    #   docker compose exec spark python3 event_generator.py     #       --cohort <your-cohort> --out /opt/kloudkart/landing
+    #   docker compose exec spark python3 event_generator.py \
+    #       --cohort <your-cohort> --out /opt/kloudkart/landing
     volumes:
       - ${LANDING_DIR:-./landing}:/opt/kloudkart/landing
       - ${CHECKPOINT_DIR:-./checkpoints}:/opt/kloudkart/checkpoints
