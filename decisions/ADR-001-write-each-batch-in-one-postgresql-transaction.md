@@ -4,6 +4,8 @@
 - **Date:** 2026-12-15
 - **Decision owner:** Ebenezer Ainoo
 
+Every throughput and timing figure here was measured on the Spark container limited to 2 CPUs and 4 GB (2 GB driver), on an Intel Core i7-1165G7 host (4 cores, 8 threads, 31.7 GB RAM), Windows 11, Docker Desktop, with PostgreSQL 16.16 in its own container.
+
 ## Context
 
 Nana needs shopper events queryable in PostgreSQL within 30 seconds of a file
@@ -103,7 +105,7 @@ together give exactly-once results in PostgreSQL from at-least-once delivery.
   section 4).
 - **What would make me revisit this:**
   - sustained volume near the measured ceiling (about 1,600 events per second,
-    60 times today);
+    61 times today);
   - a driver memory error on a full batch.
 
 ## What this survives

@@ -1,0 +1,2 @@
+files: 397; data rows: 44973 (pipeline logged 44973); quarantined: 215 (pipeline quarantined 215)
+plain Python, one process: 6.37 s, 7,064 rows/s

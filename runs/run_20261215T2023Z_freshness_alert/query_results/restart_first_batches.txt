@@ -1,0 +1,5 @@
+Excerpt from stream_job_2.log (git-ignored raw log): the first batches after the restart at 20:27:56Z.
+2026-12-15 20:28:05,331 INFO shopper_events_ingest run=run_20261215T2023Z_freshness_alert starting: landing=/opt/kloudkart/landing checkpoint=/opt/kloudkart/checkpoints/shopper_events_ingest archive=/opt/kloudkart/archive trigger=5 seconds max_files=100
+2026-12-15 20:28:18,319 INFO shopper_events_ingest run=run_20261215T2023Z_freshness_alert batch=23 files=46 rows=3574 inserted=3516 duplicates=36 quarantined=22 windows=92 seconds=7.84
+2026-12-15 20:28:20,856 INFO shopper_events_ingest run=run_20261215T2023Z_freshness_alert batch=24 files=4 rows=322 inserted=318 duplicates=2 quarantined=2 windows=20 seconds=2.05
+2026-12-15 20:28:26,282 INFO shopper_events_ingest run=run_20261215T2023Z_freshness_alert batch=25 files=2 rows=96 inserted=92 duplicates=3 quarantined=1 windows=9 seconds=1.08

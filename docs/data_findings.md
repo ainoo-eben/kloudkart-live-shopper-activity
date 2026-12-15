@@ -204,8 +204,10 @@ the bad field to empty, and flag it.
 ## Normal feed volume
 
 The run delivered 31,428 rows in 1,199 seconds between the first and last
-file landing: **26.2 events per second**, on the host described in
-`runs/run_log.md`. It contained 874 purchases in 20 minutes, about 63,000 a
+file landing: **26.2 events per second**, measured on an Intel Core i7-1165G7
+host (4 cores, 8 threads, 31.7 GB RAM) with the Spark container limited to 2
+CPUs and 4 GB (`runs/run_log.md`). It contained 874 purchases in 20 minutes, about 63,000 a
 day at that pace, against Kloud Kart's real 4,000 orders a day. The simulator
-runs roughly 16 times faster than the business. The "Is Spark justified?" ADR
+runs roughly 16 times faster than the business. ADR-004, "Is Spark justified
+at this volume?" (`decisions/ADR-004-spark-not-justified-at-this-volume.md`),
 uses both figures.
