@@ -1,0 +1,21 @@
+# Secrets: never committed (brief constraint)
+.env
+
+# Runtime data produced by the generator and Spark
+landing/
+checkpoints/
+
+# Bulky raw run logs; documents cite only committed query_results/ files
+runs/*/*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Local tooling and study material, not lab deliverables
+.claude/
+lab_guide.md
+Module 5B - Lab Brief.docx
+templates.md
