@@ -1,0 +1,15 @@
+Table fingerprints from the clean reproduction (events, quarantined, files logged, revenue, scoreboard windows|MD5 of every row).
+
+After the first run (60 files of the feed):
+ events | quarantined | files_logged | revenue_ghs |        scoreboard_fingerprint        
+--------+-------------+--------------+-------------+--------------------------------------
+   4659 |          22 |           60 |   288714.25 | 105|1fc67a9f7b7b5f666bb845f24bf4c407
+(1 row)
+
+
+After restarting the job on the same checkpoint (0 batches) and re-uploading 29 files with --replay:
+ events | quarantined | files_logged | revenue_ghs |        scoreboard_fingerprint        
+--------+-------------+--------------+-------------+--------------------------------------
+   4659 |          22 |           89 |   288714.25 | 105|1fc67a9f7b7b5f666bb845f24bf4c407
+(1 row)
+

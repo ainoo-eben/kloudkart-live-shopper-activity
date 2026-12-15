@@ -1,0 +1,10 @@
+The cart conversion watch on the fresh database: 3 minutes of feed and no earlier activity, so no category has a usual rate yet.
+Run with the view as revised during this gate (a separate label when the previous two hours are too thin).
+        category        | carts_last_30_min | purchases_last_30_min | purchases_per_cart_last_30_min | purchases_per_cart_previous_2_h |            signal            
+------------------------+-------------------+-----------------------+--------------------------------+---------------------------------+------------------------------
+ Appliances             |               137 |                    40 |                          0.292 |                                 | no usual rate to compare yet
+ Fashion                |               125 |                    19 |                          0.152 |                                 | no usual rate to compare yet
+ Groceries              |               135 |                    27 |                          0.200 |                                 | no usual rate to compare yet
+ Phones and Accessories |               183 |                    40 |                          0.219 |                                 | no usual rate to compare yet
+(4 rows)
+

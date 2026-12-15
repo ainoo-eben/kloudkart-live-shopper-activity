@@ -1,0 +1,5 @@
+Generator output: feed, then re-upload.
+60 file(s), 4718 row(s) written.
+Row counts are per file as written. What reaches your tables is your problem to account for.
+
+re-uploading 29 file(s) that already landed once
