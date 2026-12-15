@@ -20,7 +20,7 @@ In the brief's order of deliverables:
 3. The decisions: `decisions/ADR-001-…` (writing to PostgreSQL), `ADR-002-…` (duplicate safety), `ADR-003-…` (late data), and `docs/latency_report.md`.
 4. The load test (Load test, below) and `decisions/ADR-004-spark-not-justified-at-this-volume.md`, "Is Spark justified at this volume?".
 5. The freshness alert (Freshness alert, below).
-6. `docs/runbook.md` and the two drills (Operations, below).
+6. `docs/runbook.md` and the two drills (Operations, below), and `docs/postmortem.md` on drill 1.
 
 ## Assumptions
 
@@ -374,6 +374,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `docs/data_findings.md` | Every feed problem, how it was detected, its effect on Nana's numbers, and how it is handled |
 | `docs/latency_report.md` | Measured landed-to-queryable time, and the two fixes that keep it flat |
 | `docs/runbook.md` | For the on-call engineer: operating the pipeline and recovering from both incident drills |
+| `docs/postmortem.md` | Blameless post-mortem of drill 1, the job killed mid-batch |
 | `decisions/` | Architecture decision records: ADR-001 how batches are written to PostgreSQL, ADR-002 duplicate safety, ADR-003 late data, ADR-004 whether Spark is justified |
 | `tools/load_test.py` | Host-side load test driver: rising feed rates, latency, container CPU and alerts per step |
 
