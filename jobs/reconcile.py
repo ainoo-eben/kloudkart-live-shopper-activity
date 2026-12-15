@@ -1,6 +1,9 @@
 """Reconcile what the pipeline stored against what the feed delivered.
 
-Read-only. Prints a markdown report built from the database alone:
+Read-only. Prints a markdown report:
+- the feed itself against the file ingestion log: every file in the landing
+  folder and the archive, its data rows counted here in plain Python
+  (independently of Spark), compared file by file with what the pipeline logged;
 - the file ingestion log's row balance (data rows = inserted + duplicates +
   quarantined), summed over every file;
 - that the stored tables hold exactly what the log says was inserted;
@@ -8,18 +11,31 @@ Read-only. Prints a markdown report built from the database alone:
 - that every scoreboard window equals an independent recount of the event
   table, and that scoreboard totals per category equal the event table's.
 
-Compare its "data rows" with the line count of the landing folder, or with the
-generator's own total, to prove nothing was lost; compare "events stored" before
-and after a replay or a crash to prove nothing was counted twice.
+Run it when the job has caught up (no file waiting), so that every file in the
+feed should be in the log. Compare "events stored" before and after a replay or
+a crash to prove nothing was counted twice.
 
     docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
 """
 
 from __future__ import annotations
 
+import csv
+import os
+import re
+from pathlib import Path
+
 import psycopg
 
 from database import connect_database
+
+LANDING_DIR = os.environ.get("LANDING_DIR", "/opt/kloudkart/landing")
+ARCHIVE_DIR = os.environ.get("ARCHIVE_DIR", "/opt/kloudkart/archive")
+# Spark archives a file under its full original path (stream_job.py, cleanSource).
+FEED_FOLDERS = [Path(LANDING_DIR), Path(ARCHIVE_DIR + LANDING_DIR)]
+FEED_FILE_GLOB = "events_*.csv"
+HEADER_FIRST_FIELD = "event_id"
+LINE_BREAK = re.compile(r"\r\n|\r|\n")  # the line breaks Spark's text reader splits on
 
 FILE_LOG_TOTALS = """
     SELECT count(*)                         AS files,
@@ -94,6 +110,22 @@ SCOREBOARD_MISMATCHES = """
     FROM activity.category_scoreboard AS board
     FULL JOIN recount ON board.category = recount.category AND board.window_start = recount.window_start
 """
+FEED_AGAINST_LOG = """
+    WITH feed AS (
+        SELECT * FROM unnest(%(names)s::text[], %(rows)s::bigint[]) AS file(source_file, data_rows)
+    )
+    SELECT (SELECT count(*) FROM feed)                                   AS files_in_feed,
+           (SELECT coalesce(sum(data_rows), 0) FROM feed)                AS data_rows_in_feed,
+           (SELECT count(*) FROM activity.file_ingestion_log)            AS files_logged,
+           (SELECT coalesce(sum(data_rows), 0) FROM activity.file_ingestion_log) AS data_rows_logged,
+           (SELECT count(*) FROM feed WHERE NOT EXISTS (
+                SELECT 1 FROM activity.file_ingestion_log logged
+                 WHERE logged.source_file = feed.source_file))             AS feed_files_not_logged,
+           (SELECT count(*) FROM activity.file_ingestion_log logged WHERE NOT EXISTS (
+                SELECT 1 FROM feed WHERE feed.source_file = logged.source_file)) AS logged_files_not_in_feed,
+           (SELECT count(*) FROM feed JOIN activity.file_ingestion_log logged USING (source_file)
+             WHERE logged.data_rows <> feed.data_rows)                     AS files_with_different_rows
+"""
 QUARANTINE_BY_REASON = """
     SELECT quarantine_reason, count(*) AS lines
     FROM activity.quarantined_rows
@@ -112,6 +144,21 @@ SECTIONS = [
 ]
 
 
+def count_feed_rows() -> dict[str, int]:
+    """Data rows per feed file, counted the way the pipeline reads them.
+
+    A data row is a non-blank line whose first CSV field is not the header's
+    "event_id". The count does not depend on Spark or on the feed contract.
+    """
+    rows = {}
+    for folder in FEED_FOLDERS:
+        for path in folder.glob(FEED_FILE_GLOB):
+            lines = [line for line in LINE_BREAK.split(path.read_text(encoding="utf-8")) if line.strip(" ")]
+            rows[path.name] = sum(1 for line in lines
+                                  if next(csv.reader([line]), [""])[0] != HEADER_FIRST_FIELD)
+    return rows
+
+
 def print_table(connection: psycopg.Connection, title: str, sql: str,
                 parameters: dict[str, object] | None = None) -> None:
     """Run one read-only query and print its result as a markdown table."""
@@ -126,7 +173,10 @@ def print_table(connection: psycopg.Connection, title: str, sql: str,
 
 def main() -> None:
     print("# Reconciliation")
+    feed = count_feed_rows()
     with connect_database() as connection:
+        print_table(connection, "The feed against the file ingestion log (files in landing and archive)",
+                    FEED_AGAINST_LOG, {"names": list(feed), "rows": list(feed.values())})
         for title, sql in SECTIONS:
             print_table(connection, title, sql)
 

@@ -1,0 +1,2 @@
+2026-12-15T20:43:04.641Z [FIRING] Kloud Kart shopper data is 38 s behind (bar 30 s)
+2026-12-15T20:44:14.699Z [CLEARED] Kloud Kart shopper data is fresh again (6 s behind)

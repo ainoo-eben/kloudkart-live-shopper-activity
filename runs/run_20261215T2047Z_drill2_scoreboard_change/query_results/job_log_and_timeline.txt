@@ -1,0 +1,35 @@
+Streaming job log: each start, and the batches around the switch-over and the rollback (from /tmp/stream_job.log in the spark container):
+2026-12-15 20:47:44,892 INFO shopper_events_ingest run=run_20261215T2047Z_stream starting: landing=/opt/kloudkart/landing checkpoint=/opt/kloudkart/checkpoints/shopper_events_ingest archive=/opt/kloudkart/archive trigger=5 seconds max_files=100
+2026-12-15 20:50:10,079 INFO shopper_events_ingest run=run_20261215T2050Z_stream starting: landing=/opt/kloudkart/landing checkpoint=/opt/kloudkart/checkpoints/shopper_events_ingest archive=/opt/kloudkart/archive trigger=5 seconds max_files=100
+2026-12-15 20:55:42,177 INFO shopper_events_ingest run=run_20261215T2055Z_stream starting: landing=/opt/kloudkart/landing checkpoint=/opt/kloudkart/checkpoints/shopper_events_ingest archive=/opt/kloudkart/archive trigger=5 seconds max_files=100
+2026-12-15 20:49:56,201 INFO shopper_events_ingest run=run_20261215T2047Z_stream batch=24 files=2 rows=173 inserted=170 duplicates=2 quarantined=1 windows=10 seconds=1.03
+2026-12-15 20:50:18,996 INFO shopper_events_ingest run=run_20261215T2050Z_stream batch=25 files=6 rows=426 inserted=422 duplicates=1 quarantined=3 windows=18 seconds=6.07
+2026-12-15 20:50:20,656 INFO shopper_events_ingest run=run_20261215T2050Z_stream batch=26 files=2 rows=174 inserted=171 duplicates=1 quarantined=2 windows=10 seconds=1.16
+2026-12-15 20:50:21,980 INFO shopper_events_ingest run=run_20261215T2050Z_stream batch=27 files=1 rows=86 inserted=86 duplicates=0 quarantined=0 windows=12 seconds=1.06
+2026-12-15 20:50:25,945 INFO shopper_events_ingest run=run_20261215T2050Z_stream batch=28 files=1 rows=86 inserted=86 duplicates=0 quarantined=0 windows=12 seconds=0.80
+2026-12-15 20:50:30,914 INFO shopper_events_ingest run=run_20261215T2050Z_stream batch=29 files=2 rows=111 inserted=111 duplicates=0 quarantined=0 windows=8 seconds=0.75
+
+Timeline:
+drill 2 rehearsal on a fresh state (tables, checkpoint, landing, archive reset); job and checker started with runbook section 2 at 2026-12-15T20:47:37Z
+step 1: code change SCOREBOARD_WINDOW 1 minute -> 5 minutes at 2026-12-15T20:49:54Z
+23:SCOREBOARD_WINDOW = "5 minutes"
+step 2: Operations told the scoreboard switches to 5-minute windows now (rehearsal: noted only)
+step 3: event table before the switch at 2026-12-15T20:49:54Z
+step 4: job stopped at 2026-12-15T20:49:55Z
+step 3 repeated with the job stopped, the baseline for the switch, at 2026-12-15T20:49:59Z
+step 5: apply schema and rebuild at 2026-12-15T20:50:00Z
+2026-12-15 20:50:00,961 INFO apply_schema applied 005_create_file_ingestion_log.sql
+2026-12-15 20:50:01,758 INFO rebuild_scoreboard rebuilt 37 scoreboard windows of 5 minutes from activity.shopper_events
+EVENT TABLE UNCHANGED BY THE SWITCH
+step 6: job started at 2026-12-15T20:50:03Z
+2026-12-15 20:50:21,980 INFO shopper_events_ingest run=run_20261215T2050Z_stream batch=27 files=1 rows=86 inserted=86 duplicates=0 quarantined=0 windows=12 seconds=1.06
+2026-12-15 20:50:25,945 INFO shopper_events_ingest run=run_20261215T2050Z_stream batch=28 files=1 rows=86 inserted=86 duplicates=0 quarantined=0 windows=12 seconds=0.80
+2026-12-15 20:50:30,914 INFO shopper_events_ingest run=run_20261215T2050Z_stream batch=29 files=2 rows=111 inserted=111 duplicates=0 quarantined=0 windows=8 seconds=0.75
+step 7: reconcile after the feed ended at 2026-12-15T20:55:08Z
+step 8 rollback: code reverted to 1 minute at 2026-12-15T20:55:21Z
+scoreboard.py identical to the committed version
+rollback step 4: job stopped at 2026-12-15T20:55:26Z
+2026-12-15 20:55:27,394 INFO apply_schema applied 005_create_file_ingestion_log.sql
+2026-12-15 20:55:28,290 INFO rebuild_scoreboard rebuilt 159 scoreboard windows of 1 minute from activity.shopper_events
+EVENT TABLE UNCHANGED BY THE ROLLBACK
+rollback step 6: job started at 2026-12-15T20:55:29Z

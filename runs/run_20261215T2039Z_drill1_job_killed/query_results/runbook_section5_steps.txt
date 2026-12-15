@@ -1,0 +1,27 @@
+Runbook section 5, followed at 2026-12-15T20:42:56Z
+
+Step 1: pgrep -af SparkSubmit
+(no output: not running)
+
+Step 3: what was in flight
+last batch started: 24
+last batch done: 23
+
+Files of in-flight batch 24 in the database:
+ count 
+-------
+     2
+(1 row)
+
+Files Spark had assigned to batch 24 (checkpoint sources log):
+events_000041_20261215T204221.csv
+events_000042_20261215T204224.csv
+Files waiting in landing: 13
+            source_file            | batch_id |       batch_started_at        |         committed_at          | data_rows | rows_inserted | rows_duplicate | rows_quarantined 
+-----------------------------------+----------+-------------------------------+-------------------------------+-----------+---------------+----------------+------------------
+ events_000040_20261215T204218.csv |       23 | 2026-12-15 20:42:20.114697+00 | 2026-12-15 20:42:20.681563+00 |       115 |           114 |              0 |                1
+ events_000039_20261215T204215.csv |       23 | 2026-12-15 20:42:20.114697+00 | 2026-12-15 20:42:20.681745+00 |        70 |            70 |              0 |                0
+ events_000042_20261215T204224.csv |       24 | 2026-12-15 20:42:25.120626+00 | 2026-12-15 20:42:25.703292+00 |        61 |            60 |              0 |                1
+ events_000041_20261215T204221.csv |       24 | 2026-12-15 20:42:25.120626+00 | 2026-12-15 20:42:25.703367+00 |        44 |            44 |              0 |                0
+(4 rows)
+

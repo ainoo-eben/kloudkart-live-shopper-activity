@@ -1,0 +1,20 @@
+Streaming job log, batch lines around the kill and the restart (from /tmp/stream_job.log in the spark container):
+2026-12-15 20:40:20,201 INFO shopper_events_ingest run=run_20261215T2040Z_stream starting: landing=/opt/kloudkart/landing checkpoint=/opt/kloudkart/checkpoints/shopper_events_ingest archive=/opt/kloudkart/archive trigger=5 seconds max_files=100
+2026-12-15 20:42:15,646 INFO shopper_events_ingest run=run_20261215T2040Z_stream batch=22 files=1 rows=79 inserted=79 duplicates=0 quarantined=0 windows=11 seconds=0.54
+2026-12-15 20:42:20,687 INFO shopper_events_ingest run=run_20261215T2040Z_stream batch=23 files=2 rows=185 inserted=184 duplicates=0 quarantined=1 windows=11 seconds=0.57
+2026-12-15 20:43:25,563 INFO shopper_events_ingest run=run_20261215T2043Z_stream starting: landing=/opt/kloudkart/landing checkpoint=/opt/kloudkart/checkpoints/shopper_events_ingest archive=/opt/kloudkart/archive trigger=5 seconds max_files=100
+2026-12-15 20:43:36,038 INFO shopper_events_ingest run=run_20261215T2043Z_stream batch=24 files=2 rows=105 inserted=0 duplicates=104 quarantined=1 windows=0 seconds=7.00
+2026-12-15 20:43:39,061 INFO shopper_events_ingest run=run_20261215T2043Z_stream batch=25 files=23 rows=1847 inserted=1822 duplicates=15 quarantined=10 windows=63 seconds=2.41
+2026-12-15 20:43:42,176 INFO shopper_events_ingest run=run_20261215T2043Z_stream batch=26 files=2 rows=197 inserted=192 duplicates=5 quarantined=0 windows=13 seconds=1.90
+
+Freshness checker, state changes:
+2026-12-15 20:40:14,462 INFO freshness_alert starting: threshold=30s interval=10s clear_after=3 checks reminder=1800s to=data-oncall@kloudkart.example via mailpit:1025
+2026-12-15 20:43:04,645 WARNING freshness_alert FIRING: alert sent to data-oncall@kloudkart.example
+2026-12-15 20:43:14,646 INFO freshness_alert check state=FIRING lag=47.5s waiting=16 oldest_waiting=47.5s committed=0 worst_committed=0.0s
+2026-12-15 20:43:24,681 INFO freshness_alert check state=FIRING lag=57.5s waiting=20 oldest_waiting=57.5s committed=0 worst_committed=0.0s
+2026-12-15 20:43:34,681 INFO freshness_alert check state=FIRING lag=67.5s waiting=23 oldest_waiting=67.5s committed=0 worst_committed=0.0s
+2026-12-15 20:43:44,664 INFO freshness_alert check state=FIRING lag=71.9s waiting=1 oldest_waiting=2.3s committed=25 worst_committed=71.9s
+2026-12-15 20:43:54,681 INFO freshness_alert check state=FIRING lag=5.8s waiting=2 oldest_waiting=3.3s committed=3 worst_committed=5.8s
+2026-12-15 20:44:04,681 INFO freshness_alert check state=FIRING lag=4.8s waiting=2 oldest_waiting=4.3s committed=3 worst_committed=4.8s
+2026-12-15 20:44:14,696 INFO freshness_alert check state=FIRING lag=5.6s waiting=1 oldest_waiting=2.3s committed=4 worst_committed=5.6s
+2026-12-15 20:44:14,700 WARNING freshness_alert CLEARED: recovery sent to data-oncall@kloudkart.example after firing since 2026-12-15 20:43:04.633606+00:00
