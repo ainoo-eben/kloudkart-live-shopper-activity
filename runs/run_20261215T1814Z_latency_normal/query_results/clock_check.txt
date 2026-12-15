@@ -1,0 +1,11 @@
+Clock check for run_20261215T1814Z_latency_normal, 2026-12-15T18:14:13Z
+Host clock vs PostgreSQL clock: PostgreSQL's time must fall between the host times before and after the call.
+| attempt | host_before | postgres | host_after | postgres_minus_midpoint_s |
+|---|---|---|---|---|
+| 1 | 1797358453.895 | 1797358454.150 | 1797358454.175 | +0.115 |
+| 2 | 1797358454.175 | 1797358454.485 | 1797358454.517 | +0.139 |
+| 3 | 1797358454.517 | 1797358454.765 | 1797358454.788 | +0.113 |
+
+Host file modification time (what Spark records as landed_at) vs host clock, file written on the host into landing/:
+host time at write 1797358454.788; modification time seen inside the Spark container 1797358454.789; difference +0.001 s
+Spark container clock read after that: 1797358455.437 (host now 1797358455.461)

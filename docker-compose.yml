@@ -63,9 +63,10 @@ services:
       PGDATABASE: ${PGDATABASE:-kloudkart}
       PGUSER: ${PGUSER:-kloudkart}
       PGPASSWORD: ${PGPASSWORD:?set PGPASSWORD in .env}
-      # container-side paths of the two bind mounts below
+      # container-side paths of the bind mounts below
       LANDING_DIR: /opt/kloudkart/landing
       CHECKPOINT_DIR: /opt/kloudkart/checkpoints
+      ARCHIVE_DIR: /opt/kloudkart/archive
       KAFKA_BOOTSTRAP: redpanda:9092
       SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-2g}
       # The CPU quota above does not hide the host's cores from the JVM (nproc
@@ -84,6 +85,8 @@ services:
     volumes:
       - ${LANDING_DIR:-./landing}:/opt/kloudkart/landing
       - ${CHECKPOINT_DIR:-./checkpoints}:/opt/kloudkart/checkpoints
+      # files the streaming job has committed are moved here (stream_job.py)
+      - ./archive:/opt/kloudkart/archive
       - ./jobs:/opt/kloudkart/jobs
       - ./sql:/opt/kloudkart/sql:ro
       - ./event_generator.py:/opt/kloudkart/event_generator.py:ro

@@ -3,7 +3,9 @@
 Watches the landing folder, picks up each CSV file as it lands, applies the
 feed contract (feed_contract.py), and stores every micro-batch in PostgreSQL
 through event_sink.write_batch: countable events, quarantined rows, and one
-ingestion-log row per file. It keeps running until stopped.
+ingestion-log row per file. It keeps running until stopped. Files whose batch
+has committed are moved to the archive folder, under their full original path
+(archive/opt/kloudkart/landing/).
 
 Start it (bash; PowerShell is the same without the MSYS_NO_PATHCONV prefix):
     MSYS_NO_PATHCONV=1 docker compose exec -e RUN_ID=<run id> spark \
@@ -23,12 +25,13 @@ import time
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
+from pyspark.sql.streaming import StreamingQueryListener
 
 from apply_schema import apply_schema
 from database import connect_database
 from event_sink import FileSummary, write_batch
 from feed_contract import apply_contract, split_fields
-from runtime import CHECKPOINT_DIR, LANDING_DIR, build_spark_session
+from runtime import ARCHIVE_DIR, CHECKPOINT_DIR, LANDING_DIR, build_spark_session
 
 QUERY_NAME = "shopper_events_ingest"
 CHECKPOINT_PATH = f"{CHECKPOINT_DIR}/{QUERY_NAME}"
@@ -43,6 +46,14 @@ TRIGGER_INTERVAL = os.environ.get("TRIGGER_INTERVAL", "5 seconds")
 # commit sooner, so freshness recovers in steps instead of one long batch.
 MAX_FILES_PER_TRIGGER = int(os.environ.get("MAX_FILES_PER_TRIGGER", "100"))
 
+# Spark lists the whole landing folder on every trigger, at about 2.5 ms per file
+# on Docker Desktop's shared folder (run_20261215T1839Z_latency_breakdown). Left
+# to grow at one file every 3 s, that listing alone would pass 30 s within about
+# 8 hours. So each file is moved to the archive once its batch has committed:
+# the landing folder holds only files not yet stored, and the raw files are kept
+# for replay and audit.
+CLEAN_SOURCE = "archive"
+
 RUN_ID = os.environ.get("RUN_ID") or f"run_{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%MZ}_stream"
 
 EVENT_FIELDS = [
@@ -54,11 +65,38 @@ EVENT_FIELDS = [
 log = logging.getLogger(QUERY_NAME)
 
 
+class ProgressLogger(StreamingQueryListener):
+    """Logs Spark's own timing of each micro-batch, so a slow batch shows which step was slow.
+
+    durationMs splits a trigger into latestOffset (listing the landing folder),
+    walCommit (recording the batch in the checkpoint), queryPlanning, addBatch
+    (process_batch, including the database write) and triggerExecution (all of it).
+    """
+
+    def onQueryStarted(self, event) -> None:
+        pass
+
+    def onQueryProgress(self, event) -> None:
+        progress = event.progress
+        if progress.numInputRows:  # skip the empty polls between files
+            log.info("run=%s progress batch=%d input_rows=%d duration_ms=%s", RUN_ID,
+                     progress.batchId, progress.numInputRows,
+                     ",".join(f"{step}:{ms}" for step, ms in sorted(progress.durationMs.items())))
+
+    def onQueryIdle(self, event) -> None:
+        pass
+
+    def onQueryTerminated(self, event) -> None:
+        pass
+
+
 def read_landing_folder(spark) -> DataFrame:
     """The feed as an unbounded table of lines, with each line's file and landing time."""
     return (
         spark.readStream.option("maxFilesPerTrigger", MAX_FILES_PER_TRIGGER)
         .option("pathGlobFilter", FEED_FILE_GLOB)
+        .option("cleanSource", CLEAN_SOURCE)
+        .option("sourceArchiveDir", ARCHIVE_DIR)
         .text(LANDING_DIR)
         .select(
             F.col("value").alias("raw_line"),
@@ -108,8 +146,9 @@ def main() -> None:
     with connect_database() as connection:
         apply_schema(connection)
     spark = build_spark_session(QUERY_NAME)
-    log.info("run=%s starting: landing=%s checkpoint=%s trigger=%s max_files=%d",
-             RUN_ID, LANDING_DIR, CHECKPOINT_PATH, TRIGGER_INTERVAL, MAX_FILES_PER_TRIGGER)
+    spark.streams.addListener(ProgressLogger())
+    log.info("run=%s starting: landing=%s checkpoint=%s archive=%s trigger=%s max_files=%d",
+             RUN_ID, LANDING_DIR, CHECKPOINT_PATH, ARCHIVE_DIR, TRIGGER_INTERVAL, MAX_FILES_PER_TRIGGER)
     query = (
         read_landing_folder(spark)
         .writeStream.queryName(QUERY_NAME)

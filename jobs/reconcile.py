@@ -112,8 +112,10 @@ SECTIONS = [
 ]
 
 
-def print_table(connection: psycopg.Connection, title: str, sql: str) -> None:
-    cursor = connection.execute(sql)
+def print_table(connection: psycopg.Connection, title: str, sql: str,
+                parameters: dict[str, object] | None = None) -> None:
+    """Run one read-only query and print its result as a markdown table."""
+    cursor = connection.execute(sql, parameters)
     columns = [column.name for column in cursor.description]
     print(f"\n### {title}\n")
     print("| " + " | ".join(columns) + " |")

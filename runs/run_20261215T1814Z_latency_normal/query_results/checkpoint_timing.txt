@@ -1,0 +1,11 @@
+Checkpoint timing for run_20261215T1814Z_latency_normal, 91 batches with all three files
+| step | p50_s | p95_s | worst_s |
+|---|---|---|---|
+| file list recorded -> offsets recorded | 1.98 | 2.72 | 4.11 |
+| offsets recorded -> batch committed | 0.62 | 0.82 | 1.25 |
+
+Durable small-file write (write, fsync, rename), as a checkpoint log write does, 20 times each:
+| folder | p50_ms | worst_ms |
+|---|---|---|
+| checkpoints (Windows folder shared into the container) | 8.9 | 11.2 |
+| /tmp (container's own disk) | 3.0 | 3.8 |
