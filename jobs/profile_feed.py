@@ -1,0 +1,290 @@
+"""Profile everything in the landing folder and print a markdown report.
+
+A batch job: it reads, counts and never writes or deletes anything. It applies
+the same contract as the streaming job (feed_contract.py), so the counts it
+prints are the counts the pipeline should produce.
+
+Run from the host (redirect the output into the run's folder):
+    docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
+"""
+
+from __future__ import annotations
+
+from pyspark.sql import DataFrame, Window
+from pyspark.sql import functions as F
+
+from feed_contract import (
+    EXPECTED_FIELD_COUNT,
+    apply_contract,
+    parse_event_time,
+    read_feed_lines,
+    split_fields,
+)
+from runtime import LANDING_DIR, build_spark_session
+
+# Lateness = file landing time minus event time. Bucket edges in seconds, chosen
+# to separate normal jitter, the minutes-late tail and the hours-late tail.
+LATENESS_BUCKETS = [
+    (0, 30, "0-30 s"),
+    (30, 120, "30 s-2 min"),
+    (120, 1800, "2-30 min"),
+    (1800, 86400, "30 min-24 h"),
+    (86400, None, "over 24 h"),
+]
+LATENESS_PERCENTILES = [0.5, 0.95, 0.99, 0.999]
+SEQUENCE_PATTERN = r"^events_(\d+)_"
+RAW_PAYLOAD_FIELDS = [
+    "event_time", "session_id", "customer_id", "product_id", "category",
+    "event_type", "quantity", "unit_price", "currency", "device", "city",
+]
+
+
+def print_table(title: str, frame: DataFrame) -> None:
+    """Print a DataFrame as a markdown table under a heading."""
+    rows = frame.collect()
+    print(f"\n### {title}\n")
+    print("| " + " | ".join(frame.columns) + " |")
+    print("|" + "---|" * len(frame.columns))
+    for row in rows:
+        print("| " + " | ".join("" if value is None else str(value) for value in row) + " |")
+
+
+def profile_files(fields: DataFrame) -> None:
+    per_file = fields.groupBy("source_file").agg(
+        F.max(F.col("is_header").cast("int")).alias("has_header"),
+        F.max((F.col("field_count") == EXPECTED_FIELD_COUNT + 1).cast("int")).alias("has_extra_column"),
+        F.sha2(F.concat_ws("\n", F.sort_array(F.collect_list("raw_line"))), 256).alias("content_hash"),
+        F.count("*").alias("lines"),
+    )
+    copies = per_file.groupBy("content_hash").count().filter("count > 1")
+    sequences = per_file.select(F.regexp_extract("source_file", SEQUENCE_PATTERN, 1).cast("int").alias("seq"))
+    summary = per_file.agg(
+        F.count("*").alias("files"),
+        F.sum("has_header").alias("with_header"),
+        F.sum(1 - F.col("has_header")).alias("without_header"),
+        F.sum("has_extra_column").alias("with_extra_column"),
+    ).crossJoin(
+        copies.agg(F.count("*").alias("content_groups_seen_twice_or_more"), F.sum("count").alias("files_in_those_groups"))
+    ).crossJoin(sequences.agg(F.min("seq").alias("first_seq"), F.max("seq").alias("last_seq")))
+    print_table("Files", summary)
+
+
+def profile_lines(fields: DataFrame) -> None:
+    print_table(
+        "Lines by field count",
+        fields.groupBy("is_header", "field_count").count().orderBy("is_header", "field_count"),
+    )
+
+
+def profile_spellings(data_rows: DataFrame) -> None:
+    print_table("Raw event_type spellings", data_rows.groupBy(F.col("raw.event_type").alias("event_type")).count().orderBy(F.desc("count")))
+    print_table("Raw category spellings", data_rows.groupBy(F.col("raw.category").alias("category")).count().orderBy(F.desc("count")))
+    print_table("Raw currency values", data_rows.groupBy(F.col("raw.currency").alias("currency")).count().orderBy(F.desc("count")))
+    time_layout = (
+        F.when(F.col("raw.event_time").rlike(r"^\d{12,13}$"), "epoch millis")
+        .when(F.col("raw.event_time").rlike(r"^\d{4}-\d{2}-\d{2}T"), "ISO 8601 with offset")
+        .when(F.col("raw.event_time").rlike(r"^\d{2}/\d{2}/\d{4} "), "dd/MM/yyyy HH:mm")
+        .when(F.col("raw.event_time").rlike(r"^\d{4}-\d{2}-\d{2} "), "yyyy-MM-dd HH:mm:ss")
+        .otherwise("other")
+    )
+    print_table(
+        "Event time layouts (and how many parse)",
+        data_rows.groupBy(time_layout.alias("layout"))
+        .agg(F.count("*").alias("rows"), F.count(parse_event_time(F.col("raw.event_time"))).alias("parsed"))
+        .orderBy(F.desc("rows")),
+    )
+
+
+def profile_contract(events: DataFrame) -> None:
+    print_table(
+        "Quarantine reasons (first failing rule per row)",
+        events.groupBy("quarantine_reason").count().orderBy(F.desc("count")),
+    )
+    print_table("Field-level flags on countable events, by event type", (
+        events.filter("quarantine_reason IS NULL AND quality_flags IS NOT NULL")
+        .select("event_type", F.explode(F.split("quality_flags", ",")).alias("flag"))
+        .groupBy("flag").pivot("event_type").count().orderBy("flag")
+    ))
+
+
+def profile_duplicates(events: DataFrame) -> None:
+    """Duplicates among countable events, compared on the contract fields.
+
+    The raw line is not used for comparison: in files with the optional
+    ab_variant column, two copies of one event carry different A/B labels.
+    """
+    payload = F.sha2(F.concat_ws("|", *[F.coalesce(F.col(f"raw.{name}"), F.lit("")) for name in RAW_PAYLOAD_FIELDS]), 256)
+    keyed = events.filter("quarantine_reason IS NULL").select("event_id", payload.alias("payload_hash"), "source_file")
+    by_id = keyed.groupBy("event_id").agg(
+        F.count("*").alias("copies"),
+        F.countDistinct("payload_hash").alias("distinct_payloads"),
+        F.countDistinct("source_file").alias("files"),
+    ).filter("copies > 1")
+    shape = F.when(F.col("distinct_payloads") == 1, "identical event").otherwise("same id, different content")
+    print_table(
+        "Event ids that appear more than once",
+        by_id.groupBy(shape.alias("kind"), (F.col("files") > 1).alias("across_files"))
+        .agg(F.count("*").alias("event_ids"), F.sum("copies").alias("rows"), F.sum(F.col("copies") - 1).alias("extra_rows"))
+        .orderBy("kind", "across_files"),
+    )
+    payload_seen_elsewhere = keyed.groupBy("payload_hash").agg(F.countDistinct("event_id").alias("ids_with_this_payload"))
+    conflicting_ids = by_id.filter("distinct_payloads > 1").select("event_id")
+    conflicting_rows = keyed.join(conflicting_ids, "event_id").join(payload_seen_elsewhere, "payload_hash")
+    print_table(
+        "Same-id-different-content rows: is the content a copy of another event?",
+        conflicting_rows.groupBy((F.col("ids_with_this_payload") > 1).alias("payload_also_under_another_id")).count(),
+    )
+    reused_payloads = conflicting_rows.select("payload_hash").distinct().withColumn("has_reused_id", F.lit(True))
+    shared_payloads = payload_seen_elsewhere.filter("ids_with_this_payload > 1").join(reused_payloads, "payload_hash", "left")
+    print_table(
+        "Identical content under different event ids (genuine repeat events vs re-sent copies)",
+        shared_payloads.groupBy(F.coalesce("has_reused_id", F.lit(False)).alias("involves_reused_id"))
+        .agg(F.count("*").alias("content_groups"), F.sum("ids_with_this_payload").alias("event_ids")),
+    )
+    first_copy = Window.partitionBy("event_id").orderBy("landed_at", "source_file")
+    ranked = events.filter("event_id IS NOT NULL").withColumn("copy_rank", F.row_number().over(first_copy))
+    repeated_ids = ranked.groupBy("event_id").count().filter("count > 1").select("event_id")
+    print_table(
+        "Repeated event ids (including quarantined copies): is the first copy quarantined?",
+        ranked.join(repeated_ids, "event_id")
+        .filter("copy_rank = 1")
+        .groupBy(F.col("quarantine_reason").alias("first_copy_quarantine_reason"))
+        .count(),
+    )
+
+
+def profile_lateness(events: DataFrame) -> None:
+    countable = events.filter("quarantine_reason IS NULL").withColumn(
+        "lateness_s", F.col("landed_at").cast("double") - F.col("event_time").cast("double")
+    )
+    bucket = None
+    for lower, upper, label in LATENESS_BUCKETS:
+        condition = F.col("lateness_s") >= lower if upper is None else (F.col("lateness_s") >= lower) & (F.col("lateness_s") < upper)
+        bucket = F.when(condition, label) if bucket is None else bucket.when(condition, label)
+    bucket = bucket.otherwise("negative (event after landing)")
+    print_table("Lateness: landing time minus event time", countable.groupBy(bucket.alias("bucket")).count().orderBy("bucket"))
+    print_table(
+        "Lateness percentiles (seconds)",
+        countable.agg(
+            F.count("*").alias("rows"),
+            *[F.percentile_approx("lateness_s", fraction).alias(f"p{fraction * 100:g}") for fraction in LATENESS_PERCENTILES],
+            F.max("lateness_s").alias("max"),
+        ),
+    )
+    print_table(
+        "Events whose UTC event date differs from their landing date",
+        countable.groupBy((F.to_date("event_time") != F.to_date("landed_at")).alias("different_day")).count(),
+    )
+
+
+def profile_prices(data_rows: DataFrame, events: DataFrame) -> None:
+    usual_price = (
+        events.filter("unit_price_ghs IS NOT NULL AND product_id IS NOT NULL")
+        .groupBy("product_id").agg(F.mode("unit_price_ghs").alias("usual_price_ghs"), F.countDistinct("unit_price_ghs").alias("distinct_prices"))
+    )
+    print_table("Products: distinct valid prices per product", usual_price.groupBy("distinct_prices").count())
+    lenient = F.regexp_replace(F.regexp_replace(F.trim("raw.unit_price"), r"^GHS\s*", ""), ",", "").try_cast("decimal(12,2)")
+    rejected = (
+        data_rows.select(F.col("raw.product_id").alias("product_id"), F.col("raw.unit_price").alias("raw_price"), lenient.alias("lenient_ghs"))
+        .filter(F.col("raw_price").rlike(r"^(GHS\s|.*,)"))
+        .join(usual_price, "product_id", "left")
+    )
+    print_table(
+        "Formatted prices ('GHS 240.00', '1,240.00'): do they match the product's usual price?",
+        rejected.groupBy("raw_price", (F.col("lenient_ghs") == F.col("usual_price_ghs")).alias("matches_usual_price")).count(),
+    )
+
+
+def profile_looks_wrong_but_valid(events: DataFrame) -> None:
+    """Oddities that are legitimate shopper data and must not be rejected."""
+    countable = events.filter("quarantine_reason IS NULL")
+    total = countable.count()
+    product_rows = countable.groupBy("product_id").count()
+    one_off_products = product_rows.filter("count = 1 AND product_id IS NOT NULL").select("product_id")
+    checks = [
+        ("blank customer_id (guest shopper)", countable.filter("customer_id IS NULL")),
+        ("city carries a region suffix (', Greater Accra')", countable.filter(F.col("city").contains(","))),
+        ("city outside Ghana (Lagos)", countable.filter(F.col("city").startswith("Lagos"))),
+        ("product_id seen exactly once (not in the regular catalogue)", countable.join(one_off_products, "product_id")),
+    ]
+    summary = None
+    for label, frame in checks:
+        row = frame.agg(F.lit(label).alias("observation"), F.count("*").alias("rows"), F.round(F.count("*") * 100.0 / total, 2).alias("pct_of_countable"))
+        summary = row if summary is None else summary.unionByName(row)
+    print_table("Looks wrong but is valid shopper data", summary)
+
+
+def profile_purchase_impact(events: DataFrame) -> None:
+    """What each problem would do to purchase counts and revenue if uncaught."""
+    first_copy = Window.partitionBy("event_id").orderBy("landed_at", "source_file")
+    purchases = (
+        events.filter("event_type = 'purchase'")
+        .withColumn("copy_rank", F.row_number().over(first_copy))
+        .withColumn("revenue_ghs", F.col("quantity") * F.col("unit_price_ghs"))
+    )
+    unique_countable = purchases.filter("quarantine_reason IS NULL AND copy_rank = 1")
+    raw_quantity = F.trim("raw.quantity").try_cast("int")
+    issues = [
+        ("duplicate purchase rows (would be counted again)", purchases.filter("quarantine_reason IS NULL AND copy_rank > 1"), F.col("revenue_ghs")),
+        ("purchases priced in pesewas (revenue x100 if read as cedis)", unique_countable.filter(F.trim("raw.currency") == "GHp"), F.col("revenue_ghs") * 99),
+        ("purchases with zero or negative quantity", unique_countable.filter(raw_quantity <= 0), F.lit(None)),
+        ("purchases with an unusable price", unique_countable.filter(F.col("unit_price_ghs").isNull()), F.lit(None)),
+        ("purchases landing over 30 min after they happened", unique_countable.filter(
+            F.col("landed_at").cast("double") - F.col("event_time").cast("double") > 1800), F.col("revenue_ghs")),
+        ("purchases whose UTC event date differs from landing date", unique_countable.filter(
+            F.to_date("event_time") != F.to_date("landed_at")), F.col("revenue_ghs")),
+        ("quarantined rows that were purchases", purchases.filter("quarantine_reason IS NOT NULL"), F.lit(None)),
+    ]
+    summary = None
+    for label, frame, revenue_at_stake in issues:
+        row = frame.agg(F.lit(label).alias("issue"), F.count("*").alias("purchase_rows"), F.sum(revenue_at_stake).alias("revenue_at_stake_ghs"))
+        summary = row if summary is None else summary.unionByName(row)
+    print_table("Effect on purchases if uncaught", summary)
+
+
+def profile_reconciliation(data_rows: DataFrame, events: DataFrame) -> None:
+    countable = events.filter("quarantine_reason IS NULL")
+    quarantined = events.filter("quarantine_reason IS NOT NULL")
+    summary = data_rows.agg(F.count("*").alias("data_rows")).crossJoin(
+        quarantined.agg(F.count("*").alias("quarantined_rows"))
+    ).crossJoin(
+        countable.agg(
+            F.count("*").alias("countable_rows"),
+            F.countDistinct("event_id").alias("unique_countable_events"),
+        )
+    ).withColumn("duplicate_rows_removed", F.col("countable_rows") - F.col("unique_countable_events"))
+    print_table("Reconciliation: data rows = quarantined + unique countable + duplicates removed", summary)
+    first_copy = Window.partitionBy("event_id").orderBy("landed_at", "source_file")
+    unique_events = countable.withColumn("copy_rank", F.row_number().over(first_copy)).filter("copy_rank = 1")
+    print_table(
+        "Unique countable events by type",
+        unique_events.groupBy("event_type").agg(
+            F.count("*").alias("events"),
+            F.sum(F.when(F.col("event_type") == "purchase", F.col("quantity") * F.col("unit_price_ghs"))).alias("revenue_ghs"),
+        ).orderBy("event_type"),
+    )
+
+
+def main() -> None:
+    spark = build_spark_session("profile_feed")
+    fields = split_fields(read_feed_lines(spark, LANDING_DIR)).cache()
+    data_rows = fields.filter(~F.col("is_header")).cache()
+    events = apply_contract(data_rows).cache()
+
+    print("# Feed profile\n")
+    print(f"Landing folder: {LANDING_DIR}")
+    profile_files(fields)
+    profile_lines(fields)
+    profile_spellings(data_rows)
+    profile_contract(events)
+    profile_duplicates(events)
+    profile_lateness(events)
+    profile_prices(data_rows, events)
+    profile_looks_wrong_but_valid(events)
+    profile_purchase_impact(events)
+    profile_reconciliation(data_rows, events)
+    spark.stop()
+
+
+if __name__ == "__main__":
+    main()
