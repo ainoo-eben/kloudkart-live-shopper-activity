@@ -9,7 +9,9 @@ Read-only. Prints a markdown report:
 - that the stored tables hold exactly what the log says was inserted;
 - unique events by type, with purchase revenue, and by Finance day (UTC);
 - that every scoreboard window equals an independent recount of the event
-  table, and that scoreboard totals per category equal the event table's.
+  table, and that scoreboard totals per category equal the event table's;
+- late data against the 30-minute settling threshold (ADR-003): events by how
+  late they landed, and how many came after the threshold.
 
 Run it when the job has caught up (no file waiting), so that every file in the
 feed should be in the log. Compare "events stored" before and after a replay or
@@ -126,6 +128,21 @@ FEED_AGAINST_LOG = """
            (SELECT count(*) FROM feed JOIN activity.file_ingestion_log logged USING (source_file)
              WHERE logged.data_rows <> feed.data_rows)                     AS files_with_different_rows
 """
+# A scoreboard minute is settled 30 minutes after it ends (ADR-003). Events
+# later than that are still counted; this query reports them.
+SETTLED_AFTER = "30 minutes"
+EVENTS_BY_LATENESS = """
+    SELECT CASE WHEN landed_at - event_time <= interval '30 seconds' THEN '1. within 30 s'
+                WHEN landed_at - event_time <= %(settled_after)s::interval THEN '2. within the settling threshold'
+                ELSE '3. after the threshold: a late correction' END AS lateness,
+           count(*)                                         AS events,
+           count(*) FILTER (WHERE event_type = 'purchase')  AS purchases,
+           coalesce(sum(revenue_ghs), 0)                    AS revenue_ghs,
+           count(*) FILTER (WHERE event_date <> (landed_at AT TIME ZONE 'UTC')::date) AS landed_on_a_later_day
+    FROM activity.shopper_events
+    GROUP BY 1
+    ORDER BY 1
+"""
 QUARANTINE_BY_REASON = """
     SELECT quarantine_reason, count(*) AS lines
     FROM activity.quarantined_rows
@@ -140,6 +157,7 @@ SECTIONS = [
     ("Purchases by Finance day (UTC event date)", PURCHASES_BY_DAY),
     ("Scoreboard totals against the event table, per category", SCOREBOARD_TOTALS),
     ("Scoreboard windows that differ from a fresh recount of the event table", SCOREBOARD_MISMATCHES),
+    ("Events by lateness (landed time minus event time)", EVENTS_BY_LATENESS),
     ("Quarantined lines by reason", QUARANTINE_BY_REASON),
 ]
 
@@ -178,7 +196,7 @@ def main() -> None:
         print_table(connection, "The feed against the file ingestion log (files in landing and archive)",
                     FEED_AGAINST_LOG, {"names": list(feed), "rows": list(feed.values())})
         for title, sql in SECTIONS:
-            print_table(connection, title, sql)
+            print_table(connection, title, sql, {"settled_after": SETTLED_AFTER})
 
 
 if __name__ == "__main__":

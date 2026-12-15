@@ -128,12 +128,18 @@ def process_batch(lines: DataFrame, batch_id: int) -> None:
                     "quarantine_reason", "event_id", "landed_at")
             .collect()
         )
+        rows_ready_at = dt.datetime.now(dt.timezone.utc)
         with connect_database() as connection:
             result = write_batch(connection, files, events, quarantined, RUN_ID, batch_id, batch_started_at)
+        finished_at = dt.datetime.now(dt.timezone.utc)
+        # spark_seconds: reading, cleaning and collecting the rows; write_seconds: the
+        # PostgreSQL transaction (staging, inserts, scoreboard recount, file log).
         log.info(
-            "run=%s batch=%d files=%d rows=%d inserted=%d duplicates=%d quarantined=%d windows=%d seconds=%.2f",
+            "run=%s batch=%d files=%d rows=%d inserted=%d duplicates=%d quarantined=%d windows=%d "
+            "seconds=%.2f spark_seconds=%.2f write_seconds=%.2f",
             RUN_ID, batch_id, result.files, result.data_rows, result.inserted, result.duplicates,
-            result.quarantined, result.windows_changed, (dt.datetime.now(dt.timezone.utc) - batch_started_at).total_seconds(),
+            result.quarantined, result.windows_changed, (finished_at - batch_started_at).total_seconds(),
+            (rows_ready_at - batch_started_at).total_seconds(), (finished_at - rows_ready_at).total_seconds(),
         )
     finally:
         fields.unpersist()
