@@ -63,7 +63,7 @@ file per object, each idempotent, so it is safe to apply on every start.
 | Table | Grain | How it stays duplicate-safe |
 |---|---|---|
 | `activity.shopper_events` | One row per unique event | Primary key `event_id`; inserts use `ON CONFLICT DO NOTHING`, so the first copy wins |
-| `activity.quarantined_rows` | One row per distinct rejected line per file | Primary key `(source_file, line_hash)`; the original line is kept with its reason |
+| `activity.quarantined_rows` | One row per distinct rejected line | Primary key `line_hash`, so a replayed or re-uploaded bad line is stored once; the original line is kept with its reason |
 | `activity.category_scoreboard` | One row per category per one-minute event-time window | Primary key `(category, window_start)`; absolute counts are upserted, never added to |
 | `activity.file_ingestion_log` | One row per ingested file | Primary key `source_file`; holds landed and committed times (latency) and a per-file row balance check |
 
@@ -78,10 +78,51 @@ docker compose exec -e CONFIRM_RESET=yes spark python3 /opt/kloudkart/jobs/reset
 ```
 
 `check_schema.py` runs six checks inside a transaction it rolls back, so it
-leaves no data behind. Latest result: 6 of 6 passed
-(`runs/run_20261215T1105Z_schema_check/query_results/schema_check.md`).
+leaves no data behind. Latest result: 6 of 6 passed, after quarantine was
+keyed on the line alone
+(`runs/run_20261215T1131Z_ingest_rebuild/query_results/schema_check.md`).
 `reset_tables.py` is destructive and refuses to run without
 `CONFIRM_RESET=yes`.
+
+## Streaming job
+
+`jobs/stream_job.py` watches `landing/`, picks up each file as it lands,
+applies the feed contract, and stores every micro-batch in one PostgreSQL
+transaction: countable events, quarantined lines, and one ingestion-log row
+per file. It applies the schema itself on start and runs until stopped.
+
+```bash
+MSYS_NO_PATHCONV=1 docker compose exec -e RUN_ID=run_20261215T1131Z_ingest_rebuild spark \
+    spark-submit /opt/kloudkart/jobs/stream_job.py
+```
+
+```powershell
+docker compose exec -e RUN_ID=run_20261215T1131Z_ingest_rebuild spark `
+    spark-submit /opt/kloudkart/jobs/stream_job.py
+```
+
+`RUN_ID` labels every row the run writes; without it, the job names the run
+from its start time. Settings, all optional environment variables:
+
+| Variable | Default | Why |
+|---|---|---|
+| `TRIGGER_INTERVAL` | `5 seconds` | A file waits at most one interval before its batch starts; 5 s is a sixth of the 30-second budget |
+| `MAX_FILES_PER_TRIGGER` | `100` | Bounds a catch-up batch after a restart or a re-upload, so freshness recovers in steps |
+
+Check what the pipeline stored against what the feed delivered (read-only):
+
+```
+docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
+```
+
+### What it survives (evidence)
+
+| Test | Result | Evidence |
+|---|---|---|
+| Backlog of 397 files | 30,931 events, GHS 1,886,403.89 revenue: identical to the profiling report | `runs/run_20261215T1126Z_ingest_backlog/query_results/reconcile_after_backlog.md` |
+| Re-upload of 198 files (`--replay`) while running | 0 events inserted; events and revenue unchanged | `runs/run_20261215T1126Z_ingest_backlog/query_results/reconcile_after_replay.md` |
+| Killed with `kill -9` while batch 2 was in flight, then restarted | Batch 2 had not reached the database; on restart it re-ran with the same 100 files, and every count matched | `runs/run_20261215T1131Z_ingest_rebuild/query_results/` |
+| Rebuilt from empty over all 595 files | 47,299 data rows = 30,931 inserted + 16,124 duplicates + 244 quarantine arrivals (166 distinct lines); events and revenue identical to the first run | `runs/run_20261215T1131Z_ingest_rebuild/query_results/reconcile_after_crash_recovery.md` |
 
 ## Run the feed
 
@@ -124,6 +165,9 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `jobs/check_schema.py` | Proves duplicate safety and constraints; rolls back its test rows |
 | `jobs/reset_tables.py` | Empties every pipeline table; guarded by `CONFIRM_RESET=yes` |
 | `jobs/profile_feed.py` | Batch profiling report over the landing folder |
+| `jobs/stream_job.py` | The streaming pipeline: watches the landing folder and stores each micro-batch |
+| `jobs/event_sink.py` | Writes one micro-batch to PostgreSQL in one transaction, duplicate-safely |
+| `jobs/reconcile.py` | Read-only reconciliation of stored data against the per-file log |
 | `sql/` | One idempotent file per schema object (`001_create_schema.sql` … `005_create_file_ingestion_log.sql`) |
 | `runs/run_log.md` | Index of every deliberate run; each number in a document traces back to a row |
 | `runs/<run id>/query_results/` | Saved outputs that documents cite (raw `.log` files stay local and are git-ignored) |

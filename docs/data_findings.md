@@ -71,7 +71,7 @@ the bad field to empty, and flag it.
 - **What it is:**
   - (a) Events repeated inside the same file.
   - (b) Rows re-sent in a later file under the id of an earlier, different event. Each one is a copy of another current event.
-  - (c) The re-upload incident: an afternoon's files sent again with new names and identical content.
+  - (c) The re-upload incident: an afternoon's files sent again with new names and identical content. I replayed it with `--replay` (198 files, 15,871 rows) against the running pipeline; it stored 0 new events and revenue did not change (`runs/run_20261215T1126Z_ingest_backlog`).
 - **How I detected it:** I looked for event ids appearing more than once, and compared the copies on the eleven fields other than the id.
 - **Scale:** (a) 225 events with 230 extra copies; (b) 101 rows; (c) up to half of a day's files.
 - **Effect on the client's number:** 11 duplicate purchase rows worth GHS 7,418.07 in this run. A whole-afternoon re-upload could count up to half a day's events twice.
