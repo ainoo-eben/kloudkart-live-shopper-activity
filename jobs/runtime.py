@@ -1,4 +1,7 @@
-"""Runtime plumbing shared by every Spark job: configuration and the Spark session.
+"""Spark plumbing shared by every Spark job: configuration and the Spark session.
+
+Database access lives in database.py, which does not need Spark, so the schema
+and reset scripts run with plain python3.
 
 All tunables are read from the container environment, which docker-compose.yml
 fills from .env. Nothing here holds a credential.
