@@ -91,6 +91,13 @@ Git Bash on Windows rewrites arguments that look like Unix paths
 `MSYS_NO_PATHCONV=1` in Git Bash; PowerShell and Linux or macOS shells
 need nothing extra.
 
+Reproduced from scratch on 2026-12-15 (commit `167b11e`): a fresh clone and a
+copy of `.env`, run as a separate compose project with new, empty volumes,
+followed this README through a 3-minute feed, a rerun on the same checkpoint
+and a re-upload. Nothing was counted twice, no file took over 30 s, the
+reconciliation passed and the schema checks passed 6 of 6
+(`runs/run_20261215T2342Z_clean_reproduction/query_results/`).
+
 ## Database schema
 
 All tables live in the `activity` schema. The SQL is in `sql/`, one numbered
