@@ -1,0 +1,51 @@
+1. The watch on the stored data. Last 30 minutes = the end-to-end run feed (23:16 to 23:20); previous 2 hours = the load test.
+        category        |         as_of          | carts_last_30_min | purchases_last_30_min | purchases_per_cart_last_30_min | purchases_per_cart_previous_2_h | signal 
+------------------------+------------------------+-------------------+-----------------------+--------------------------------+---------------------------------+--------
+ Appliances             | 2026-12-15 23:21:00+00 |               128 |                    33 |                          0.258 |                           0.225 | normal
+ Fashion                | 2026-12-15 23:21:00+00 |               153 |                    43 |                          0.281 |                           0.225 | normal
+ Groceries              | 2026-12-15 23:21:00+00 |               127 |                    25 |                          0.197 |                           0.225 | normal
+ Phones and Accessories | 2026-12-15 23:21:00+00 |               183 |                    53 |                          0.290 |                           0.226 | normal
+(4 rows)
+
+
+2. Simulated flash sale in which Phones and Accessories shoppers stop buying. Inside a transaction that is rolled back,
+the category purchases in the last 30 minutes are cut to a fifth:
+BEGIN
+UPDATE 23
+        category        |         as_of          | carts_last_30_min | purchases_last_30_min | purchases_per_cart_last_30_min | purchases_per_cart_previous_2_h |        signal        
+------------------------+------------------------+-------------------+-----------------------+--------------------------------+---------------------------------+----------------------
+ Appliances             | 2026-12-15 23:21:00+00 |               128 |                    33 |                          0.258 |                           0.225 | normal
+ Fashion                | 2026-12-15 23:21:00+00 |               153 |                    43 |                          0.281 |                           0.225 | normal
+ Groceries              | 2026-12-15 23:21:00+00 |               127 |                    25 |                          0.197 |                           0.225 | normal
+ Phones and Accessories | 2026-12-15 23:21:00+00 |               183 |                     8 |                          0.044 |                           0.226 | carts not converting
+(4 rows)
+
+ROLLBACK
+
+3. After the rollback:
+        category        | signal 
+------------------------+--------
+ Appliances             | normal
+ Fashion                | normal
+ Groceries              | normal
+ Phones and Accessories | normal
+(4 rows)
+
+
+4. Cost: time to compute the view
+                                                                 QUERY PLAN                                                                  
+---------------------------------------------------------------------------------------------------------------------------------------------
+ Subquery Scan on by_period  (cost=188.63..188.93 rows=4 width=181) (actual time=0.565..0.570 rows=4 loops=1)
+   ->  HashAggregate  (cost=188.63..188.71 rows=4 width=149) (actual time=0.560..0.562 rows=4 loops=1)
+         Group Key: board.category, (max(category_scoreboard.window_end))
+         Batches: 1  Memory Usage: 24kB
+         ->  Nested Loop  (cost=64.66..160.00 rows=818 width=45) (actual time=0.251..0.495 rows=316 loops=1)
+               Join Filter: (board.window_start >= ((max(category_scoreboard.window_end)) - '02:30:00'::interval))
+               Rows Removed by Join Filter: 2065
+               ->  Aggregate  (cost=64.66..64.67 rows=1 width=8) (actual time=0.247..0.247 rows=1 loops=1)
+                     ->  Seq Scan on category_scoreboard  (cost=0.00..58.53 rows=2453 width=8) (actual time=0.006..0.142 rows=2381 loops=1)
+               ->  Seq Scan on category_scoreboard board  (cost=0.00..58.53 rows=2453 width=37) (actual time=0.002..0.122 rows=2381 loops=1)
+ Planning Time: 0.188 ms
+ Execution Time: 0.608 ms
+(12 rows)
+

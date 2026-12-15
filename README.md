@@ -21,6 +21,7 @@ In the brief's order of deliverables:
 4. The load test (Load test, below) and `decisions/ADR-004-spark-not-justified-at-this-volume.md`, "Is Spark justified at this volume?".
 5. The freshness alert (Freshness alert, below).
 6. `docs/runbook.md` and the two drills (Operations, below), and `docs/postmortem.md` on drill 1.
+7. `docs/improvement.md`: the improvement beyond the brief, the cart conversion watch.
 
 ## Assumptions
 
@@ -100,6 +101,9 @@ file per object, each idempotent, so it is safe to apply on every start.
 | `activity.quarantined_rows` | One row per distinct rejected line | Primary key `line_hash`, so a replayed or re-uploaded bad line is stored once; the original line is kept with its reason |
 | `activity.category_scoreboard` | One row per category per one-minute event-time window | Primary key `(category, window_start)`; absolute counts are upserted, never added to |
 | `activity.file_ingestion_log` | One row per ingested file | Primary key `source_file`; holds landed and committed times (latency) and a per-file row balance check |
+
+One view reads the scoreboard: `activity.cart_conversion_watch` (one row per
+category), the improvement beyond the brief, described in `docs/improvement.md`.
 
 Apply the schema, prove its constraints, and empty the tables (the same
 commands in bash and PowerShell; Git Bash needs `MSYS_NO_PATHCONV=1` in
@@ -368,13 +372,14 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `jobs/rebuild_scoreboard.py` | Rebuilds the whole scoreboard from the event table in one transaction |
 | `jobs/benchmark_plain_python.py` | The feed contract in plain Python without Spark: the simpler design's cleaning speed, checked against the pipeline's results |
 | `jobs/reconcile.py` | Read-only reconciliation: the feed's files and rows against the per-file log, stored data against the log, every scoreboard window against a recount, and events by lateness |
-| `sql/` | One idempotent file per schema object (`001_create_schema.sql` … `005_create_file_ingestion_log.sql`) |
+| `sql/` | One idempotent file per schema object (`001_create_schema.sql` … `006_create_cart_conversion_watch.sql`) |
 | `runs/run_log.md` | Index of every deliberate run; each number in a document traces back to a row |
 | `runs/<run id>/query_results/` | Saved outputs that documents cite (raw `.log` files stay local and are git-ignored) |
 | `docs/data_findings.md` | Every feed problem, how it was detected, its effect on Nana's numbers, and how it is handled |
 | `docs/latency_report.md` | Measured landed-to-queryable time, and the two fixes that keep it flat |
 | `docs/runbook.md` | For the on-call engineer: operating the pipeline and recovering from both incident drills |
 | `docs/postmortem.md` | Blameless post-mortem of drill 1, the job killed mid-batch |
+| `docs/improvement.md` | The improvement beyond the brief: a per-category alert when cart adds stop turning into purchases |
 | `decisions/` | Architecture decision records: ADR-001 how batches are written to PostgreSQL, ADR-002 duplicate safety, ADR-003 late data, ADR-004 whether Spark is justified |
 | `tools/load_test.py` | Host-side load test driver: rising feed rates, latency, container CPU and alerts per step |
 
