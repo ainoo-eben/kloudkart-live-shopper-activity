@@ -181,6 +181,53 @@ event table.
 | Re-upload of 48 files during the live run | 0 events inserted, 0 windows touched; scoreboard fingerprint (window count plus an MD5 of every row) identical before and after | `runs/run_20261215T1221Z_live_scoreboard/query_results/scoreboard_fingerprint_*_replay.txt`, `reconcile_after_replay.md` |
 | Rebuilt from empty after the live run | Same 134 windows and same fingerprint as the scoreboard built batch by batch; 0 windows differing from a recount | `runs/run_20261215T1221Z_live_scoreboard/query_results/scoreboard_fingerprint_after_rebuild.txt`, `reconcile_after_rebuild.md` |
 
+## Freshness alert
+
+`jobs/freshness_alert.py` emails the on-call data engineer when landed shopper
+data is not queryable within 30 seconds, and again when it recovers. It runs
+as its own process, not inside the streaming job, so a dead job cannot
+silence its own alert. Start Mailpit (the inbox is http://localhost:8025),
+then the checker:
+
+```
+docker compose --profile alerts up -d mailpit
+docker compose exec spark python3 /opt/kloudkart/jobs/freshness_alert.py
+```
+
+**What it measures.** Every check takes the worse of two figures:
+- the age of the oldest file in `landing/` that is not yet in
+  `activity.file_ingestion_log`. A stopped or stuck job shows up here: its
+  files wait, and their age grows;
+- the worst landed-to-queryable time of the files committed since the last
+  check. A slow job shows up here even when it catches up between checks.
+
+**Settings** (environment variables; the defaults are the values below):
+
+| Variable | Default | Why |
+|---|---|---|
+| `FRESHNESS_THRESHOLD_SECONDS` | `30` | The freshness bar in the brief |
+| `FRESHNESS_CHECK_INTERVAL_SECONDS` | `10` | A breach is noticed at most 10 s late, a third of the bar, for one small query and one folder listing per check |
+| `FRESHNESS_HEALTHY_CHECKS_TO_CLEAR` | `3` | It fires on the first breach: a file older than 30 s has already missed the target. It clears only after 30 s of healthy checks, so a lag hovering around 30 s in a flash sale stays one incident and doesn't fire and clear every few checks |
+| `FRESHNESS_REMINDER_INTERVAL_SECONDS` | `1800` | While firing, one reminder every 30 minutes instead of one email per check |
+| `ALERT_SMTP_HOST`, `ALERT_SMTP_PORT` | `mailpit`, `1025` | The compose `alerts` profile |
+| `ALERT_FROM`, `ALERT_TO` | `kloudkart-pipeline@kloudkart.example`, `data-oncall@kloudkart.example` | The on-call address; Mailpit accepts any address |
+
+So one outage sends exactly one FIRING email and one CLEARED email, plus a
+reminder every 30 minutes if it lasts that long. If an email cannot be sent,
+the state is left unchanged and the next check tries again. If the database
+cannot be read, that counts as a breach.
+
+**Who acts and what they do first.** The on-call data engineer. The email
+lists the first steps: check that the streaming job is running and restart it
+if not (it resumes from its checkpoint without double counting). Otherwise,
+read its last `progress batch=` line to see which step is slow, then check
+PostgreSQL. If the lag is not falling within 15 minutes, tell the Operations
+analyst the live dashboard is behind.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Streaming job killed (`kill -9`) at 20:25:53Z during a live feed, restarted at 20:27:56Z | FIRING email at 20:26:25Z (oldest waiting file 34 s old); lag peaked at 147.5 s; the restarted job caught up on 46 files in one batch by 20:28:18Z; CLEARED email at 20:28:55Z after three healthy checks; 2 emails in total for the outage; all 12,607 rows reconciled | `runs/run_20261215T2023Z_freshness_alert/query_results/mailpit_inbox.md`, `freshness_checker_log.txt`, `reconcile.md` |
+
 ## Run the feed
 
 The generator runs on the host and writes CSV micro-batches into `landing/`.
@@ -229,6 +276,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `jobs/check_schema.py` | Proves duplicate safety and constraints; rolls back its test rows |
 | `jobs/reset_tables.py` | Empties every pipeline table; guarded by `CONFIRM_RESET=yes` |
 | `jobs/profile_feed.py` | Batch profiling report over one folder of feed files |
+| `jobs/freshness_alert.py` | Freshness checker: emails the on-call engineer when landed data is over 30 s from queryable, and when it recovers |
 | `jobs/measure_latency.py` | Landed-to-queryable latency for one run, from the file ingestion log |
 | `jobs/stream_job.py` | The streaming pipeline: watches the landing folder and stores each micro-batch |
 | `jobs/event_sink.py` | Writes one micro-batch to PostgreSQL in one transaction, duplicate-safely, and refreshes the scoreboard windows it touched |

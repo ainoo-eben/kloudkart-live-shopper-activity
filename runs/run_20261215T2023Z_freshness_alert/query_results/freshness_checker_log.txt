@@ -1,0 +1,64 @@
+Timeline:
+outage: job killed at 2026-12-15T20:25:53Z
+recovery: job restarted at 2026-12-15T20:27:56Z
+generator start 2026-12-15T20:23:53Z
+generator end 2026-12-15T20:31:54Z exit=0
+
+Freshness checker log, every check (one per 10 s):
+2026-12-15 20:23:34,861 INFO freshness_alert starting: threshold=30s interval=10s clear_after=3 checks reminder=1800s to=data-oncall@kloudkart.example via mailpit:1025
+2026-12-15 20:23:34,920 INFO freshness_alert check state=OK lag=0.0s waiting=0 oldest_waiting=0.0s committed=0 worst_committed=0.0s
+2026-12-15 20:23:44,892 INFO freshness_alert check state=OK lag=0.0s waiting=0 oldest_waiting=0.0s committed=0 worst_committed=0.0s
+2026-12-15 20:23:54,890 INFO freshness_alert check state=OK lag=1.6s waiting=1 oldest_waiting=1.6s committed=0 worst_committed=0.0s
+2026-12-15 20:24:04,904 INFO freshness_alert check state=OK lag=11.6s waiting=4 oldest_waiting=11.6s committed=0 worst_committed=0.0s
+2026-12-15 20:24:14,909 INFO freshness_alert check state=OK lag=13.8s waiting=2 oldest_waiting=3.4s committed=6 worst_committed=13.8s
+2026-12-15 20:24:24,920 INFO freshness_alert check state=OK lag=4.5s waiting=2 oldest_waiting=4.4s committed=3 worst_committed=4.5s
+2026-12-15 20:24:34,934 INFO freshness_alert check state=OK lag=5.4s waiting=1 oldest_waiting=2.3s committed=4 worst_committed=5.4s
+2026-12-15 20:24:44,935 INFO freshness_alert check state=OK lag=5.3s waiting=2 oldest_waiting=3.3s committed=3 worst_committed=5.3s
+2026-12-15 20:24:54,940 INFO freshness_alert check state=OK lag=4.3s waiting=2 oldest_waiting=4.3s committed=3 worst_committed=4.3s
+2026-12-15 20:25:04,948 INFO freshness_alert check state=OK lag=5.1s waiting=1 oldest_waiting=2.3s committed=4 worst_committed=5.1s
+2026-12-15 20:25:14,962 INFO freshness_alert check state=OK lag=5.1s waiting=2 oldest_waiting=3.2s committed=3 worst_committed=5.1s
+2026-12-15 20:25:24,955 INFO freshness_alert check state=OK lag=4.2s waiting=2 oldest_waiting=4.2s committed=3 worst_committed=4.1s
+2026-12-15 20:25:34,969 INFO freshness_alert check state=OK lag=4.9s waiting=1 oldest_waiting=2.2s committed=4 worst_committed=4.9s
+2026-12-15 20:25:44,980 INFO freshness_alert check state=OK lag=4.9s waiting=2 oldest_waiting=3.2s committed=3 worst_committed=4.9s
+2026-12-15 20:25:54,979 INFO freshness_alert check state=OK lag=4.1s waiting=2 oldest_waiting=4.1s committed=3 worst_committed=3.9s
+2026-12-15 20:26:04,990 INFO freshness_alert check state=OK lag=14.2s waiting=5 oldest_waiting=14.2s committed=0 worst_committed=0.0s
+2026-12-15 20:26:14,998 INFO freshness_alert check state=OK lag=24.2s waiting=9 oldest_waiting=24.2s committed=0 worst_committed=0.0s
+2026-12-15 20:26:25,014 INFO freshness_alert check state=OK lag=34.2s waiting=12 oldest_waiting=34.2s committed=0 worst_committed=0.0s
+2026-12-15 20:26:25,038 WARNING freshness_alert FIRING: alert sent to data-oncall@kloudkart.example
+2026-12-15 20:26:35,028 INFO freshness_alert check state=FIRING lag=44.2s waiting=15 oldest_waiting=44.2s committed=0 worst_committed=0.0s
+2026-12-15 20:26:45,035 INFO freshness_alert check state=FIRING lag=54.2s waiting=19 oldest_waiting=54.2s committed=0 worst_committed=0.0s
+2026-12-15 20:26:55,035 INFO freshness_alert check state=FIRING lag=64.2s waiting=22 oldest_waiting=64.2s committed=0 worst_committed=0.0s
+2026-12-15 20:27:05,049 INFO freshness_alert check state=FIRING lag=74.2s waiting=25 oldest_waiting=74.2s committed=0 worst_committed=0.0s
+2026-12-15 20:27:15,059 INFO freshness_alert check state=FIRING lag=84.2s waiting=28 oldest_waiting=84.2s committed=0 worst_committed=0.0s
+2026-12-15 20:27:25,067 INFO freshness_alert check state=FIRING lag=94.2s waiting=32 oldest_waiting=94.2s committed=0 worst_committed=0.0s
+2026-12-15 20:27:35,076 INFO freshness_alert check state=FIRING lag=104.2s waiting=35 oldest_waiting=104.2s committed=0 worst_committed=0.0s
+2026-12-15 20:27:45,085 INFO freshness_alert check state=FIRING lag=114.2s waiting=38 oldest_waiting=114.2s committed=0 worst_committed=0.0s
+2026-12-15 20:27:55,103 INFO freshness_alert check state=FIRING lag=124.3s waiting=42 oldest_waiting=124.3s committed=0 worst_committed=0.0s
+2026-12-15 20:28:05,123 INFO freshness_alert check state=FIRING lag=134.3s waiting=45 oldest_waiting=134.3s committed=0 worst_committed=0.0s
+2026-12-15 20:28:15,178 INFO freshness_alert check state=FIRING lag=144.3s waiting=48 oldest_waiting=144.3s committed=0 worst_committed=0.0s
+2026-12-15 20:28:25,109 INFO freshness_alert check state=FIRING lag=147.5s waiting=2 oldest_waiting=3.9s committed=50 worst_committed=147.5s
+2026-12-15 20:28:35,109 INFO freshness_alert check state=FIRING lag=5.1s waiting=2 oldest_waiting=4.9s committed=3 worst_committed=5.1s
+2026-12-15 20:28:45,120 INFO freshness_alert check state=FIRING lag=5.7s waiting=1 oldest_waiting=2.9s committed=4 worst_committed=5.7s
+2026-12-15 20:28:55,137 INFO freshness_alert check state=FIRING lag=5.7s waiting=2 oldest_waiting=3.9s committed=3 worst_committed=5.7s
+2026-12-15 20:28:55,146 WARNING freshness_alert CLEARED: recovery sent to data-oncall@kloudkart.example after firing since 2026-12-15 20:26:25.010829+00:00
+2026-12-15 20:29:05,137 INFO freshness_alert check state=OK lag=5.7s waiting=2 oldest_waiting=4.8s committed=3 worst_committed=5.7s
+2026-12-15 20:29:15,199 INFO freshness_alert check state=OK lag=5.8s waiting=1 oldest_waiting=2.9s committed=4 worst_committed=5.8s
+2026-12-15 20:29:25,150 INFO freshness_alert check state=OK lag=6.5s waiting=2 oldest_waiting=3.8s committed=3 worst_committed=6.5s
+2026-12-15 20:29:35,154 INFO freshness_alert check state=OK lag=4.8s waiting=2 oldest_waiting=4.8s committed=3 worst_committed=4.7s
+2026-12-15 20:29:45,164 INFO freshness_alert check state=OK lag=5.4s waiting=1 oldest_waiting=2.7s committed=4 worst_committed=5.4s
+2026-12-15 20:29:55,180 INFO freshness_alert check state=OK lag=5.3s waiting=2 oldest_waiting=3.7s committed=3 worst_committed=5.3s
+2026-12-15 20:30:05,184 INFO freshness_alert check state=OK lag=4.7s waiting=2 oldest_waiting=4.7s committed=3 worst_committed=4.2s
+2026-12-15 20:30:15,189 INFO freshness_alert check state=OK lag=5.2s waiting=1 oldest_waiting=2.7s committed=4 worst_committed=5.2s
+2026-12-15 20:30:25,199 INFO freshness_alert check state=OK lag=5.2s waiting=2 oldest_waiting=3.7s committed=3 worst_committed=5.2s
+2026-12-15 20:30:35,203 INFO freshness_alert check state=OK lag=4.7s waiting=2 oldest_waiting=4.7s committed=3 worst_committed=4.2s
+2026-12-15 20:30:45,212 INFO freshness_alert check state=OK lag=5.1s waiting=1 oldest_waiting=2.6s committed=4 worst_committed=5.1s
+2026-12-15 20:30:55,226 INFO freshness_alert check state=OK lag=5.1s waiting=2 oldest_waiting=3.6s committed=3 worst_committed=5.1s
+2026-12-15 20:31:05,228 INFO freshness_alert check state=OK lag=4.6s waiting=2 oldest_waiting=4.6s committed=3 worst_committed=4.1s
+2026-12-15 20:31:15,235 INFO freshness_alert check state=OK lag=5.0s waiting=1 oldest_waiting=2.6s committed=4 worst_committed=5.0s
+2026-12-15 20:31:25,244 INFO freshness_alert check state=OK lag=5.1s waiting=2 oldest_waiting=3.6s committed=3 worst_committed=5.1s
+2026-12-15 20:31:35,249 INFO freshness_alert check state=OK lag=4.6s waiting=2 oldest_waiting=4.6s committed=3 worst_committed=4.2s
+2026-12-15 20:31:45,257 INFO freshness_alert check state=OK lag=5.0s waiting=1 oldest_waiting=2.6s committed=4 worst_committed=5.0s
+2026-12-15 20:31:55,263 INFO freshness_alert check state=OK lag=4.9s waiting=1 oldest_waiting=3.5s committed=3 worst_committed=4.9s
+2026-12-15 20:32:05,277 INFO freshness_alert check state=OK lag=3.9s waiting=0 oldest_waiting=0.0s committed=1 worst_committed=3.9s
+2026-12-15 20:32:15,279 INFO freshness_alert check state=OK lag=0.0s waiting=0 oldest_waiting=0.0s committed=0 worst_committed=0.0s
+2026-12-15 20:32:25,293 INFO freshness_alert check state=OK lag=0.0s waiting=0 oldest_waiting=0.0s committed=0 worst_committed=0.0s
