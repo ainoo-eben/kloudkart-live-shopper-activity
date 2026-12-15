@@ -1,0 +1,125 @@
+"""Kloud Kart's live shopper-activity pipeline: a Spark Structured Streaming job.
+
+Watches the landing folder, picks up each CSV file as it lands, applies the
+feed contract (feed_contract.py), and stores every micro-batch in PostgreSQL
+through event_sink.write_batch: countable events, quarantined rows, and one
+ingestion-log row per file. It keeps running until stopped.
+
+Start it (bash; PowerShell is the same without the MSYS_NO_PATHCONV prefix):
+    MSYS_NO_PATHCONV=1 docker compose exec -e RUN_ID=<run id> spark \
+        spark-submit /opt/kloudkart/jobs/stream_job.py
+
+Restarting it resumes from its checkpoint: files already committed are not
+read again, and a micro-batch that was in flight when the job died is re-run,
+which the sink makes harmless.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import os
+import time
+
+from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
+
+from apply_schema import apply_schema
+from database import connect_database
+from event_sink import FileSummary, write_batch
+from feed_contract import apply_contract, split_fields
+from runtime import CHECKPOINT_DIR, LANDING_DIR, build_spark_session
+
+QUERY_NAME = "shopper_events_ingest"
+CHECKPOINT_PATH = f"{CHECKPOINT_DIR}/{QUERY_NAME}"
+FEED_FILE_GLOB = "events_*.csv"  # ignores the generator's hidden .partial files
+
+# How often Spark looks for new files. Part of the 30-second budget: a file can
+# wait up to one interval before its batch starts. 5 s keeps that wait to a
+# sixth of the budget while the generator lands a file about every 3 s.
+TRIGGER_INTERVAL = os.environ.get("TRIGGER_INTERVAL", "5 seconds")
+
+# Caps one micro-batch after a backlog (job restart, re-upload). Smaller batches
+# commit sooner, so freshness recovers in steps instead of one long batch.
+MAX_FILES_PER_TRIGGER = int(os.environ.get("MAX_FILES_PER_TRIGGER", "100"))
+
+RUN_ID = os.environ.get("RUN_ID") or f"run_{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%MZ}_stream"
+
+EVENT_FIELDS = [
+    "event_id", "event_time", "event_type", "category", "session_id", "customer_id",
+    "product_id", "quantity", "unit_price_ghs", "device", "city", "quality_flags",
+    "source_file", "landed_at",
+]
+
+log = logging.getLogger(QUERY_NAME)
+
+
+def read_landing_folder(spark) -> DataFrame:
+    """The feed as an unbounded table of lines, with each line's file and landing time."""
+    return (
+        spark.readStream.option("maxFilesPerTrigger", MAX_FILES_PER_TRIGGER)
+        .option("pathGlobFilter", FEED_FILE_GLOB)
+        .text(LANDING_DIR)
+        .select(
+            F.col("value").alias("raw_line"),
+            F.col("_metadata.file_name").alias("source_file"),
+            F.col("_metadata.file_modification_time").alias("landed_at"),
+        )
+        .filter(F.trim("raw_line") != "")
+    )
+
+
+def process_batch(lines: DataFrame, batch_id: int) -> None:
+    """foreachBatch handler: apply the contract, then store the batch atomically."""
+    batch_started_at = dt.datetime.now(dt.timezone.utc)
+    fields = split_fields(lines).cache()
+    try:
+        files = [
+            FileSummary(row.source_file, row.landed_at, row.data_rows)
+            for row in fields.groupBy("source_file", "landed_at")
+            .agg(F.sum((~F.col("is_header")).cast("int")).alias("data_rows"))
+            .collect()
+        ]
+        if not files:
+            return
+        checked = apply_contract(fields.filter(~F.col("is_header")))
+        events = checked.filter("quarantine_reason IS NULL").select(*EVENT_FIELDS).collect()
+        quarantined = (
+            checked.filter("quarantine_reason IS NOT NULL")
+            .select("source_file", F.sha2("raw_line", 256).alias("line_hash"), "raw_line",
+                    "quarantine_reason", "event_id", "landed_at")
+            .collect()
+        )
+        with connect_database() as connection:
+            result = write_batch(connection, files, events, quarantined, RUN_ID, batch_id, batch_started_at)
+        log.info(
+            "run=%s batch=%d files=%d rows=%d inserted=%d duplicates=%d quarantined=%d seconds=%.2f",
+            RUN_ID, batch_id, result.files, result.data_rows, result.inserted, result.duplicates,
+            result.quarantined, (dt.datetime.now(dt.timezone.utc) - batch_started_at).total_seconds(),
+        )
+    finally:
+        fields.unpersist()
+
+
+def main() -> None:
+    os.environ["TZ"] = "UTC"
+    time.tzset()  # Python's naive datetimes from Spark are UTC (event_sink.as_utc)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    with connect_database() as connection:
+        apply_schema(connection)
+    spark = build_spark_session(QUERY_NAME)
+    log.info("run=%s starting: landing=%s checkpoint=%s trigger=%s max_files=%d",
+             RUN_ID, LANDING_DIR, CHECKPOINT_PATH, TRIGGER_INTERVAL, MAX_FILES_PER_TRIGGER)
+    query = (
+        read_landing_folder(spark)
+        .writeStream.queryName(QUERY_NAME)
+        .foreachBatch(process_batch)
+        .option("checkpointLocation", CHECKPOINT_PATH)
+        .trigger(processingTime=TRIGGER_INTERVAL)
+        .start()
+    )
+    query.awaitTermination()
+
+
+if __name__ == "__main__":
+    main()
