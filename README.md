@@ -21,7 +21,8 @@ In the brief's order of deliverables:
 4. The load test (Load test, below) and `decisions/ADR-004-spark-not-justified-at-this-volume.md`, "Is Spark justified at this volume?".
 5. The freshness alert (Freshness alert, below).
 6. `docs/runbook.md` and the two drills (Operations, below), and `docs/postmortem.md` on drill 1.
-7. `docs/improvement.md`: the improvement beyond the brief, the cart conversion watch.
+7. `docs/client_memo.md`: the one-page memo to Nana.
+8. `docs/improvement.md`: the improvement beyond the brief, the cart conversion watch.
 
 ## Assumptions
 
@@ -379,6 +380,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `docs/latency_report.md` | Measured landed-to-queryable time, and the two fixes that keep it flat |
 | `docs/runbook.md` | For the on-call engineer: operating the pipeline and recovering from both incident drills |
 | `docs/postmortem.md` | Blameless post-mortem of drill 1, the job killed mid-batch |
+| `docs/client_memo.md` | One-page memo to Nana, in business language |
 | `docs/improvement.md` | The improvement beyond the brief: a per-category alert when cart adds stop turning into purchases |
 | `decisions/` | Architecture decision records: ADR-001 how batches are written to PostgreSQL, ADR-002 duplicate safety, ADR-003 late data, ADR-004 whether Spark is justified |
 | `tools/load_test.py` | Host-side load test driver: rising feed rates, latency, container CPU and alerts per step |
@@ -388,7 +390,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | Dimension | Convention |
 |---|---|
 | Document structure | The course house templates: ADR, data findings, client memo, improvement beyond the brief, and measurement report |
-| File names | snake_case (`data_findings.md`, `latency_report.md`, `runbook.md`), except ADRs |
+| File names | snake_case (`data_findings.md`, `client_memo.md`, `improvement.md`), except ADRs |
 | ADR files | `decisions/ADR-00N-short-slug.md`, as the house template requires |
 | Headings | Sentence case, using the template's headings exactly where a template applies |
 | Document voice | First person ("I chose…"), as the templates are written |
