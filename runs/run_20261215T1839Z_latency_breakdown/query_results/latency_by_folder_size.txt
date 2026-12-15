@@ -1,0 +1,6 @@
+                 phase                 | files | p50_s | p95_s | worst_s 
+---------------------------------------+-------+-------+-------+---------
+ 1 landing folder holds up to 60 files |    60 |  3.78 |  5.97 |    6.61
+ 2 landing folder holds 1,000+ files   |    30 |  5.61 |  7.77 |    8.28
+(2 rows)
+

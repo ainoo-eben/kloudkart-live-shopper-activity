@@ -4,6 +4,7 @@
 # Runtime data produced by the generator and Spark
 landing/
 checkpoints/
+archive/
 
 # Bulky raw run logs; documents cite only committed query_results/ files
 runs/*/*.log

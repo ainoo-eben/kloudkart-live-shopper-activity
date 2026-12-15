@@ -1,14 +1,19 @@
-"""Profile everything in the landing folder and print a markdown report.
+"""Profile every file in one folder (the landing folder by default) and print a markdown report.
 
 A batch job: it reads, counts and never writes or deletes anything. It applies
 the same contract as the streaming job (feed_contract.py), so the counts it
 prints are the counts the pipeline should produce.
 
 Run from the host (redirect the output into the run's folder):
-    docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
+    docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py [folder]
+
+Once the streaming job has run, the files it stored are in the archive:
+pass /opt/kloudkart/archive/opt/kloudkart/landing as the folder.
 """
 
 from __future__ import annotations
+
+import sys
 
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
@@ -266,13 +271,14 @@ def profile_reconciliation(data_rows: DataFrame, events: DataFrame) -> None:
 
 
 def main() -> None:
+    folder = sys.argv[1] if len(sys.argv) > 1 else LANDING_DIR
     spark = build_spark_session("profile_feed")
-    fields = split_fields(read_feed_lines(spark, LANDING_DIR)).cache()
+    fields = split_fields(read_feed_lines(spark, folder)).cache()
     data_rows = fields.filter(~F.col("is_header")).cache()
     events = apply_contract(data_rows).cache()
 
     print("# Feed profile\n")
-    print(f"Landing folder: {LANDING_DIR}")
+    print(f"Folder profiled: {folder}")
     profile_files(fields)
     profile_lines(fields)
     profile_spellings(data_rows)

@@ -90,6 +90,23 @@ keyed on the line alone
 applies the feed contract, and stores every micro-batch in one PostgreSQL
 transaction: countable events, quarantined lines, and one ingestion-log row
 per file. It applies the schema itself on start and runs until stopped.
+Once a file's batch has committed, Spark moves the file to
+`archive/opt/kloudkart/landing/` (Spark keeps the file's full path under the
+archive folder), so `landing/` only ever holds files not yet stored. Spark
+lists the whole landing folder on every trigger, and on Docker Desktop's
+shared folder that costs about 2.5 ms per file; without archiving, the
+listing alone would pass 30 seconds after about 8 hours of feed
+(`docs/latency_report.md`).
+
+The checkpoint (which files are done, and the batch in flight) lives in the
+Docker volume `spark_checkpoints` (`CHECKPOINT_DIR` in `.env.example`), not in
+a folder on the host: on Docker Desktop's shared folder, Spark's checkpoint
+bookkeeping added about 2 s to every trigger from batch 109 on. To start the
+job from scratch, stop it and delete its checkpoint:
+
+```bash
+MSYS_NO_PATHCONV=1 docker compose exec spark rm -rf /opt/kloudkart/checkpoints/shopper_events_ingest
+```
 
 ```bash
 MSYS_NO_PATHCONV=1 docker compose exec -e RUN_ID=run_20261215T1131Z_ingest_rebuild spark \
@@ -109,6 +126,18 @@ from its start time. Settings, all optional environment variables:
 | `TRIGGER_INTERVAL` | `5 seconds` | A file waits at most one interval before its batch starts; 5 s is a sixth of the 30-second budget |
 | `MAX_FILES_PER_TRIGGER` | `100` | Bounds a catch-up batch after a restart or a re-upload, so freshness recovers in steps |
 
+Every batch logs two lines: what it stored (`batch=… files rows inserted
+duplicates quarantined windows seconds`) and Spark's own timing of it
+(`progress batch=… duration_ms=…`: `latestOffset` is the folder listing,
+`walCommit` and `commitOffsets` the checkpoint writes, `addBatch` the
+processing and database write).
+
+Measure landed-to-queryable latency for a run (read-only):
+
+```
+docker compose exec spark python3 /opt/kloudkart/jobs/measure_latency.py <run id>
+```
+
 Check what the pipeline stored against what the feed delivered (read-only):
 
 ```
@@ -122,6 +151,7 @@ docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
 | Backlog of 397 files | 30,931 events, GHS 1,886,403.89 revenue: identical to the profiling report | `runs/run_20261215T1126Z_ingest_backlog/query_results/reconcile_after_backlog.md` |
 | Re-upload of 198 files (`--replay`) while running | 0 events inserted; events and revenue unchanged | `runs/run_20261215T1126Z_ingest_backlog/query_results/reconcile_after_replay.md` |
 | Killed with `kill -9` while batch 2 was in flight, then restarted | Batch 2 had not reached the database; on restart it re-ran with the same 100 files, and every count matched | `runs/run_20261215T1131Z_ingest_rebuild/query_results/` |
+| Restarted on its checkpoint, then 198 files re-uploaded from the archive | Restart re-processed 0 files; re-upload inserted 0 events and touched 0 scoreboard windows; scoreboard fingerprint identical | `runs/run_20261215T1936Z_replay_from_archive/query_results/` |
 | Rebuilt from empty over all 595 files | 47,299 data rows = 30,931 inserted + 16,124 duplicates + 244 quarantine arrivals (166 distinct lines); events and revenue identical to the first run | `runs/run_20261215T1131Z_ingest_rebuild/query_results/reconcile_after_crash_recovery.md` |
 
 ## Scoreboard
@@ -163,12 +193,19 @@ python event_generator.py --cohort cohort_1 --out ./landing
 
 The default run writes one file about every 3 seconds for 20 minutes. Other
 options (`--minutes`, `--flash-sale`, `--rate`, `--replay`) are described in
-the generator's header.
+the generator's header. The files the job has stored are in the archive, so
+replay the re-upload incident from there:
+
+```
+python event_generator.py --replay ./archive/opt/kloudkart/landing --out ./landing
+```
 
 ## Profile the feed
 
-The profiling job reads everything in `landing/`, applies the same contract
-as the pipeline, and prints a markdown report. It never writes or deletes.
+The profiling job reads every file in one folder, `landing/` by default,
+applies the same contract as the pipeline, and prints a markdown report. It
+never writes or deletes. After the streaming job has run, its files are in
+the archive: add `/opt/kloudkart/archive/opt/kloudkart/landing` to the command.
 
 ```bash
 MSYS_NO_PATHCONV=1 docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
@@ -191,7 +228,8 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `jobs/apply_schema.py` | Applies `sql/` in order, in one transaction |
 | `jobs/check_schema.py` | Proves duplicate safety and constraints; rolls back its test rows |
 | `jobs/reset_tables.py` | Empties every pipeline table; guarded by `CONFIRM_RESET=yes` |
-| `jobs/profile_feed.py` | Batch profiling report over the landing folder |
+| `jobs/profile_feed.py` | Batch profiling report over one folder of feed files |
+| `jobs/measure_latency.py` | Landed-to-queryable latency for one run, from the file ingestion log |
 | `jobs/stream_job.py` | The streaming pipeline: watches the landing folder and stores each micro-batch |
 | `jobs/event_sink.py` | Writes one micro-batch to PostgreSQL in one transaction, duplicate-safely, and refreshes the scoreboard windows it touched |
 | `jobs/scoreboard.py` | Scoreboard window rule and the SQL that recounts windows from the event table |
@@ -224,4 +262,6 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `docker-compose.yml` | `postgres:16` pinned to `postgres:16.16` | A floating tag can change between runs; 16.16 is the same image digest `postgres:16` resolved to on 2026-12-15 |
 | `docker-compose.yml` | Repaired a comment where two lines had been joined | Readability only |
 | `docker-compose.yml` | `sql/` mounted read-only into the Spark container | The pipeline applies the schema itself at start, so the database reproduces from the feed and `.env` alone |
+| `.env.example` | `CHECKPOINT_DIR=spark_checkpoints` instead of `./checkpoints` | The compose file's own option for slow shared folders: the checkpoint on a Docker volume keeps Spark's per-trigger overhead flat instead of adding about 2 s from batch 109 on (`docs/latency_report.md`) |
+| `docker-compose.yml` | `archive/` mounted into the Spark container as `ARCHIVE_DIR` | The streaming job moves committed files there, so the landing folder it lists on every trigger stays small (`docs/latency_report.md`) |
 | `docker-compose.yml` | `SPARK_CPUS` passed into the Spark container | The CPU quota does not hide the host's 8 cores from the JVM; jobs run `local[SPARK_CPUS]` so Spark does not oversubscribe its 2-CPU quota |

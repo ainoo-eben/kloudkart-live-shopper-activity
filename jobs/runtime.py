@@ -15,6 +15,7 @@ from pyspark.sql import SparkSession
 
 LANDING_DIR = os.environ.get("LANDING_DIR", "/opt/kloudkart/landing")
 CHECKPOINT_DIR = os.environ.get("CHECKPOINT_DIR", "/opt/kloudkart/checkpoints")
+ARCHIVE_DIR = os.environ.get("ARCHIVE_DIR", "/opt/kloudkart/archive")
 
 # Matches the container's CPU quota (SPARK_CPUS in .env). local[*] would use the
 # 8 host cores the JVM can see and oversubscribe the 2-CPU quota.
