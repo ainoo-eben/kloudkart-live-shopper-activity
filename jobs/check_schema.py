@@ -107,18 +107,23 @@ def check_quarantine_once(connection: psycopg.Connection) -> bool:
         INSERT INTO activity.quarantined_rows
             (source_file, line_hash, raw_line, quarantine_reason, landed_at, run_id, batch_id)
         VALUES (%s, encode(sha256(%s::bytea), 'hex'), %s, 'truncated_row', now(), %s, 0)
-        ON CONFLICT (source_file, line_hash) DO NOTHING
+        ON CONFLICT (line_hash) DO NOTHING
     """
     line = "e-00000000000aa,2026-12-15 10:00:00,s-1"
-    for _ in range(2):
-        connection.execute(insert, (TEST_FILE, line, line, TEST_RUN_ID))
+    # The same bad line replayed, then re-uploaded under another file name.
+    for source_file in (TEST_FILE, TEST_FILE, TEST_FILE + ".reuploaded"):
+        connection.execute(insert, (source_file, line, line, TEST_RUN_ID))
     unknown_reason = _rejected(
         connection,
         insert.replace("'truncated_row'", "'made_up_reason'"),
-        (TEST_FILE + ".other", line, line, TEST_RUN_ID),
+        (TEST_FILE, line + ",other", line + ",other", TEST_RUN_ID),
         errors.CheckViolation,
     )
-    stored = _count(connection, "SELECT count(*) FROM activity.quarantined_rows WHERE source_file = %s", (TEST_FILE,))
+    stored = _count(
+        connection,
+        "SELECT count(*) FROM activity.quarantined_rows WHERE line_hash = encode(sha256(%s::bytea), 'hex')",
+        (line,),
+    )
     return stored == 1 and unknown_reason
 
 
@@ -146,7 +151,7 @@ CHECKS: list[tuple[str, Callable[[psycopg.Connection], bool]]] = [
     ("an event inserted twice is stored once", check_event_inserted_once),
     ("event_date is the UTC date and revenue is quantity x price", check_generated_columns),
     ("invalid type, category, quantity, price, id and missing time are rejected", check_event_constraints),
-    ("a quarantined line replayed is stored once; unknown reasons are rejected", check_quarantine_once),
+    ("a quarantined line replayed or re-uploaded is stored once; unknown reasons are rejected", check_quarantine_once),
     ("a scoreboard window upserted twice keeps the same absolute counts", check_scoreboard_absolute_upsert),
     ("a file logged twice keeps its first row; unbalanced counts are rejected", check_file_log),
 ]
