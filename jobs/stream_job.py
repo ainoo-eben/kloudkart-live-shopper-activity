@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import os
+import re
 import time
 
 from pyspark.sql import DataFrame
@@ -30,7 +31,15 @@ from pyspark.sql.streaming import StreamingQueryListener
 from apply_schema import apply_schema
 from database import connect_database
 from event_sink import EVENT_COLUMNS, QUARANTINE_COLUMNS, FileSummary, write_batch
-from feed_contract import apply_contract, line_columns, split_fields
+from feed_contract import (
+    CATEGORY_BY_KEY,
+    EVENT_ID_PATTERN,
+    EVENT_TYPE_BY_SPELLING,
+    QUARANTINE_REASONS,
+    apply_contract,
+    line_columns,
+    split_fields,
+)
 from runtime import build_spark_session
 from settings import ARCHIVE_DIR, CHECKPOINT_DIR, FEED_FILE_GLOB, LANDING_DIR, setup_logging
 
@@ -149,12 +158,47 @@ def process_batch(lines: DataFrame, batch_id: int) -> None:
         fields.unpersist()
 
 
+# The tables' CHECK lists must allow exactly what the feed contract produces. A
+# value the contract emits but a table rejects would fail every retry of the
+# same batch, stopping the job instead of quarantining the line.
+CHECK_CONSTRAINTS = """
+    SELECT conrelid::regclass::text, pg_get_constraintdef(oid)
+    FROM pg_constraint
+    WHERE connamespace = 'activity'::regnamespace AND contype = 'c'
+"""
+QUOTED_LITERAL = re.compile(r"'((?:[^']|'')*)'")
+
+
+def contract_mismatches(connection) -> list[str]:
+    """Each (table, column) whose CHECK list differs from the feed contract."""
+    expected = {
+        ("activity.shopper_events", "event_id"): {EVENT_ID_PATTERN},
+        ("activity.shopper_events", "event_type"): set(EVENT_TYPE_BY_SPELLING.values()),
+        ("activity.shopper_events", "category"): set(CATEGORY_BY_KEY.values()),
+        ("activity.category_scoreboard", "category"): set(CATEGORY_BY_KEY.values()),
+        ("activity.quarantined_rows", "quarantine_reason"): set(QUARANTINE_REASONS),
+    }
+    allowed: dict[tuple[str, str], set[str]] = {}
+    for table, definition in connection.execute(CHECK_CONSTRAINTS):
+        for key_table, column in expected:
+            if table == key_table and definition.startswith(f"CHECK (({column} "):
+                allowed[(table, column)] = {value.replace("''", "'") for value in QUOTED_LITERAL.findall(definition)}
+    return [
+        f"{table}.{column}: the table allows {sorted(allowed.get((table, column), []))}, the contract {sorted(values)}"
+        for (table, column), values in expected.items()
+        if allowed.get((table, column)) != values
+    ]
+
+
 def main() -> None:
     os.environ["TZ"] = "UTC"
     time.tzset()  # Python's naive datetimes from Spark are UTC (event_sink.as_utc)
     setup_logging()
     with connect_database() as connection:
         apply_schema(connection)
+        mismatches = contract_mismatches(connection)
+    if mismatches:
+        raise SystemExit("the feed contract and the database disagree: " + "; ".join(mismatches))
     spark = build_spark_session(QUERY_NAME)
     spark.streams.addListener(ProgressLogger())
     log.info(

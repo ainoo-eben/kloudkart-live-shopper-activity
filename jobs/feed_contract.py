@@ -77,6 +77,19 @@ CATEGORY_BY_KEY = {
     "groceries": "Groceries",
 }
 
+# Why a line is quarantined, in the order the checks run (apply_contract).
+# The database allows exactly these values (sql/003); the streaming job checks
+# that the two lists agree before it starts (stream_job.contract_mismatches).
+QUARANTINE_REASONS = (
+    "truncated_row",
+    "too_many_fields",
+    "invalid_event_id",
+    "invalid_event_time",
+    "event_time_in_future",
+    "unknown_event_type",
+    "unknown_category",
+)
+
 # Text timestamp layouts in the feed. All are UTC: the storefront writes UTC and
 # Ghana is on GMT all year. Epoch milliseconds are handled separately.
 TEXT_TIME_FORMATS = [
@@ -226,6 +239,8 @@ def apply_contract(fields: DataFrame) -> DataFrame:
         (F.col("event_type").isNull(), "unknown_event_type"),
         (F.col("category").isNull(), "unknown_category"),
     ]
+    if tuple(reason for _, reason in quarantine_checks) != QUARANTINE_REASONS:
+        raise ValueError("quarantine_checks no longer match QUARANTINE_REASONS: change both, and sql/003")
     flag_checks = [
         (F.col("unit_price_ghs").isNull(), "invalid_unit_price"),
         (F.col("quantity").isNull(), "invalid_quantity"),
