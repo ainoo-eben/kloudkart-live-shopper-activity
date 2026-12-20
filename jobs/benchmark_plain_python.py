@@ -35,12 +35,11 @@ from feed_contract import (
     EVENT_TYPE_BY_SPELLING,
     EXPECTED_FIELD_COUNT,
     FUTURE_TOLERANCE_SECONDS,
-    HEADER_FIRST_FIELD,
     MAX_FIELD_COUNT,
     PESEWAS_PATTERN,
     PESEWAS_PER_CEDI,
 )
-from settings import ARCHIVED_LANDING_DIR, FEED_FILE_GLOB, LINE_BREAK
+from settings import ARCHIVED_LANDING_DIR, FEED_FILE_GLOB, HEADER_FIRST_FIELD, LINE_BREAK
 
 # Python spellings of feed_contract.TEXT_TIME_FORMATS, in the same order.
 PYTHON_TIME_FORMATS = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%z", "%d/%m/%Y %H:%M"]
@@ -65,7 +64,12 @@ def parse_time(raw: str) -> dt.datetime | None:
 
 
 def check_row(fields: list[str], landed_at: dt.datetime) -> tuple[str | None, tuple | None]:
-    """(quarantine reason, typed event): the same rules, in the same order, as apply_contract."""
+    """(quarantine reason, typed event): the same quarantine rules, in the same order, as apply_contract.
+
+    The optional text fields (session, device, city) are kept as read, not trimmed
+    or blanked to NULL as the pipeline does: that changes no count, and counts are
+    what the fidelity check compares.
+    """
     if len(fields) < EXPECTED_FIELD_COUNT:
         return "truncated_row", None
     if len(fields) > MAX_FIELD_COUNT:

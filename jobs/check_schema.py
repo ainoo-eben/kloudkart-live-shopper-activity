@@ -19,7 +19,7 @@ from psycopg import errors
 
 from apply_schema import apply_schema
 from database import connect_database
-from scoreboard import refresh_windows
+from scoreboard import SCOREBOARD_WINDOW, refresh_windows
 
 TEST_RUN_ID = "schema_check"
 TEST_FILE = "events_999999_schema_check.csv"
@@ -137,8 +137,8 @@ def check_scoreboard_recount(connection: psycopg.Connection) -> bool:
     recount = connection.execute(
         "SELECT count(*) FILTER (WHERE event_type = 'view'), count(*) FILTER (WHERE event_type = 'add_to_cart'), "
         "count(*) FILTER (WHERE event_type = 'purchase') FROM activity.shopper_events "
-        "WHERE category = %s AND event_time >= %s AND event_time < %s + interval '1 minute'",
-        (category, window_start, window_start),
+        "WHERE category = %s AND event_time >= %s AND event_time < %s + %s::interval",
+        (category, window_start, window_start, SCOREBOARD_WINDOW),
     ).fetchone()
     return changed_on_rerun == 0 and board == recount and board[2] >= 1
 

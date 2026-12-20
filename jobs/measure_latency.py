@@ -22,12 +22,12 @@ import sys
 
 from database import connect_database
 from reconcile import print_table
-from settings import FRESHNESS_TARGET_SECONDS as TARGET_SECONDS
+from settings import FRESHNESS_TARGET_SECONDS
 
 WARM_UP_SECONDS = 60
 SLOWEST_FILES_SHOWN = 5
 
-# Every query takes %(run_id)s, %(target)s and %(warm_up)s; unused ones are ignored.
+# Every query takes %(run_id)s, %(target)s, %(warm_up)s and %(shown)s; unused ones are ignored.
 FILES = """
     WITH files AS (
         SELECT source_file, landed_at, batch_id, batch_started_at, committed_at,
@@ -117,13 +117,13 @@ def main() -> None:
         sys.exit("usage: measure_latency.py <run id>")
     parameters = {
         "run_id": sys.argv[1],
-        "target": TARGET_SECONDS,
+        "target": FRESHNESS_TARGET_SECONDS,
         "warm_up": WARM_UP_SECONDS,
         "shown": SLOWEST_FILES_SHOWN,
     }
     print(f"# Latency for {parameters['run_id']}\n")
     print(
-        f"Target: queryable within {TARGET_SECONDS:g} s of landing. "
+        f"Target: queryable within {FRESHNESS_TARGET_SECONDS:g} s of landing. "
         f"Warm-up excluded in the second row: first {WARM_UP_SECONDS} s of landings."
     )
     with connect_database() as connection:
