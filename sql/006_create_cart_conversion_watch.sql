@@ -29,18 +29,22 @@ WITH thresholds AS (
            80                    AS min_carts,
            0.5                   AS alert_fraction
 ), latest AS (
-    SELECT max(window_end) AS as_of FROM activity.category_scoreboard
+    SELECT max(window_end)                                                AS as_of,
+           max(window_end) - thresholds.recent_window                    AS recent_start,
+           max(window_end) - thresholds.recent_window - thresholds.baseline_window AS baseline_start
+    FROM activity.category_scoreboard
+    CROSS JOIN thresholds
+    GROUP BY thresholds.recent_window, thresholds.baseline_window
 ), by_period AS (
     SELECT board.category,
            latest.as_of,
-           sum(board.cart_count)     FILTER (WHERE board.window_start >= latest.as_of - thresholds.recent_window) AS carts_last_30_min,
-           sum(board.purchase_count) FILTER (WHERE board.window_start >= latest.as_of - thresholds.recent_window) AS purchases_last_30_min,
-           sum(board.cart_count)     FILTER (WHERE board.window_start <  latest.as_of - thresholds.recent_window) AS carts_previous_2_h,
-           sum(board.purchase_count) FILTER (WHERE board.window_start <  latest.as_of - thresholds.recent_window) AS purchases_previous_2_h
+           sum(board.cart_count)     FILTER (WHERE board.window_start >= latest.recent_start) AS carts_last_30_min,
+           sum(board.purchase_count) FILTER (WHERE board.window_start >= latest.recent_start) AS purchases_last_30_min,
+           sum(board.cart_count)     FILTER (WHERE board.window_start <  latest.recent_start) AS carts_previous_2_h,
+           sum(board.purchase_count) FILTER (WHERE board.window_start <  latest.recent_start) AS purchases_previous_2_h
     FROM activity.category_scoreboard AS board
     CROSS JOIN latest
-    CROSS JOIN thresholds
-    WHERE board.window_start >= latest.as_of - thresholds.recent_window - thresholds.baseline_window
+    WHERE board.window_start >= latest.baseline_start
     GROUP BY board.category, latest.as_of
 ), rates AS (
     SELECT by_period.*,
@@ -67,4 +71,5 @@ FROM rates
 CROSS JOIN thresholds;
 
 COMMENT ON VIEW activity.cart_conversion_watch IS
-    'Per category: purchases per cart add in the last 30 minutes against the previous 2 hours; flags carts not converting.';
+    'Per category: purchases per cart add in the last 30 minutes against the previous 2 hours; '
+    'flags carts not converting.';
