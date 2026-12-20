@@ -13,9 +13,11 @@ Read-only. Prints a markdown report:
 - late data against the 30-minute settling threshold (ADR-003): events by how
   late they landed, and how many came after the threshold.
 
-Run it when the job has caught up (no file waiting), so that every file in the
-feed should be in the log. Compare "events stored" before and after a replay or
-a crash to prove nothing was counted twice.
+It can run while the feed is live. A file still in the landing folder that
+landed less than the freshness target (30 s) ago has not missed anything yet:
+it is reported as waiting, not as missing. Any other file of the feed that is
+not in the log fails the check. Compare "events stored" before and after a
+replay or a crash to prove nothing was counted twice.
 
     docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
 """
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import csv
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -127,7 +130,12 @@ FEED_AGAINST_LOG = """
            (SELECT coalesce(sum(data_rows), 0) FROM activity.file_ingestion_log) AS data_rows_logged,
            (SELECT count(*) FROM feed WHERE NOT EXISTS (
                 SELECT 1 FROM activity.file_ingestion_log logged
-                 WHERE logged.source_file = feed.source_file))             AS feed_files_not_logged,
+                 WHERE logged.source_file = feed.source_file)
+               AND source_file <> ALL(%(waiting)s::text[]))                AS feed_files_not_logged,
+           (SELECT count(*) FROM feed WHERE NOT EXISTS (
+                SELECT 1 FROM activity.file_ingestion_log logged
+                 WHERE logged.source_file = feed.source_file)
+               AND source_file = ANY(%(waiting)s::text[]))                 AS files_waiting_within_target,
            (SELECT count(*) FROM activity.file_ingestion_log logged WHERE NOT EXISTS (
                 SELECT 1 FROM feed WHERE feed.source_file = logged.source_file)) AS logged_files_not_in_feed,
            (SELECT count(*) FROM feed JOIN activity.file_ingestion_log logged USING (source_file)
@@ -217,18 +225,30 @@ QUERY_PARAMETERS = {
 }
 
 
-def count_feed_rows() -> dict[str, int]:
-    """Data rows per feed file, counted the way the pipeline reads them.
+def count_feed_rows() -> tuple[dict[str, int], list[str]]:
+    """Data rows per feed file, counted the way the pipeline reads them, and the files still within the target.
 
     A data row is a non-blank line whose first CSV field is not the header's
     "event_id". The count does not depend on Spark or on the feed contract.
+    The second result names the files in the landing folder that landed less
+    than FRESHNESS_TARGET_SECONDS ago: the job may not have stored them yet
+    without anything being wrong. The landing folder is listed before the
+    archive, so a file the job archives during the listing is read there.
     """
     rows = {}
+    within_target = []
     for folder in FEED_FOLDERS:
         for path in folder.glob(FEED_FILE_GLOB):
-            lines = [line for line in LINE_BREAK.split(path.read_text(encoding="utf-8")) if line.strip(" ")]
+            try:
+                text = path.read_text(encoding="utf-8")
+                age_s = time.time() - path.stat().st_mtime
+            except FileNotFoundError:
+                continue  # archived by the job after the listing: counted from the archive
+            lines = [line for line in LINE_BREAK.split(text) if line.strip(" ")]
             rows[path.name] = sum(1 for line in lines if next(csv.reader([line]), [""])[0] != HEADER_FIRST_FIELD)
-    return rows
+            if folder == Path(LANDING_DIR) and age_s < FRESHNESS_TARGET_SECONDS:
+                within_target.append(path.name)
+    return rows, within_target
 
 
 def print_table(
@@ -248,13 +268,13 @@ def print_table(
 
 def main() -> None:
     print("# Reconciliation")
-    feed = count_feed_rows()
+    feed, within_target = count_feed_rows()
     with connect_database() as connection:
         rows = print_table(
             connection,
             "The feed against the file ingestion log (files in landing and archive)",
             FEED_AGAINST_LOG,
-            {"names": list(feed), "rows": list(feed.values())},
+            {"names": list(feed), "rows": list(feed.values()), "waiting": within_target},
         )
         failures = FEED_AGAINST_LOG_GATE(rows)
         for title, sql, gate in SECTIONS:

@@ -191,7 +191,9 @@ docker compose exec spark python3 /opt/kloudkart/jobs/measure_latency.py <run id
 ```
 
 Check what the pipeline stored against what the feed delivered (read-only; it
-ends with `PASSED`, or with `FAILED: <what disagrees>` and exit code 1):
+ends with `PASSED`, or with `FAILED: <what disagrees>` and exit code 1). It can
+run while the feed is live: a file that landed under 30 s ago and is not stored
+yet is reported as waiting, not as missing; one waiting longer fails the check:
 
 ```
 docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
