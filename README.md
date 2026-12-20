@@ -57,7 +57,10 @@ All runtime components are pinned:
 | PostgreSQL | 16.16 | `docker-compose.yml` |
 | Spark (Scala 2.13, Java 17, Python 3.10.12) | 4.1.3 | `spark/Dockerfile` |
 | PostgreSQL JDBC driver (provided, unused: the pipeline writes through psycopg) | 42.7.13 | `spark/Dockerfile` |
-| psycopg | 3.3.6 | `spark/Dockerfile` |
+| psycopg, psycopg-binary (and its dependency typing_extensions) | 3.3.6 (4.16.0) | `spark/Dockerfile` |
+| Mailpit (alert inbox) | v1.31.3 | `docker-compose.yml` |
+| Redpanda (provided for the Kafka stretch; not used) | v26.2.3 | `docker-compose.yml` |
+| spark-sql-kafka 4.1.3, kafka-clients 3.9.1, commons-pool2 2.12.1 (provided for the Kafka stretch; not used) | as listed | `spark/Dockerfile`, each checked against its Maven Central SHA-1 |
 
 ## Setup
 
@@ -337,7 +340,10 @@ choice of Spark is in
 
 The generator runs on the host and writes CSV micro-batches into `landing/`.
 The cohort name seeds the feed, so the same cohort always produces the same
-events and defects. This project uses cohort `cohort_1`.
+sequence of events and defects. Event times and file names follow the clock,
+and the generator paces itself with sleeps, so timestamps, latency and
+throughput change from run to run; every figure in the documents names the
+run it came from (`runs/run_log.md`). This project uses cohort `cohort_1`.
 
 ```
 python event_generator.py --cohort cohort_1 --out ./landing
@@ -426,13 +432,13 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 |---|---|---|
 | `docker-compose.yml` | `postgres:16` pinned to `postgres:16.16` and its digest | A floating tag can change between runs; the digest is the one `postgres:16` resolved to on 2026-12-15 |
 | `docker-compose.yml`, `spark/Dockerfile` | Redpanda, Mailpit and the Spark base image pinned by digest as well as tag | A re-pushed tag cannot change the runtime under the measurements |
+| `spark/Dockerfile` | `typing_extensions==4.16.0` pinned next to psycopg | psycopg installs it as a dependency; unpinned, a rebuild could pull a newer version (4.16.0 is the version the image already had) |
 | `spark/Dockerfile` | Header comment marks the PostgreSQL JDBC driver as unused | The pipeline writes through psycopg (`jobs/event_sink.py`); the comment said the driver writes to the analytics database |
 | `docker-compose.yml` | Optional tunables (`TRIGGER_INTERVAL`, `MAX_FILES_PER_TRIGGER`, `FRESHNESS_*`, `ALERT_*`) passed through from `.env` | Without this, a value set in `.env` never reached the container; unset, the code's default applies |
 | `docker-compose.yml`, `.env.example` | Comments that addressed the student ("your job", "it is graded") or contradicted the checkpoint volume reworded; `.env.example` lists the optional tunables, commented out | The files describe this pipeline as it is |
 | `docker-compose.yml` | Repaired a comment where two lines had been joined | Readability only |
 | `docker-compose.yml` | `sql/` mounted read-only into the Spark container | The pipeline applies the schema itself at start, so the database reproduces from the feed and `.env` alone |
 | `.env.example` | Optional `MAILPIT_HOST` (commented out; unset means `localhost`) | The load test reads the inbox to record alerts per step; the host comes from configuration like the port, not from code |
-| `spark/Dockerfile` | `typing_extensions==4.16.0` pinned next to psycopg | psycopg installs it as a dependency; unpinned, a rebuild could pull a newer version (4.16.0 is the version the image already had) |
 | `.env.example` | `CHECKPOINT_DIR=spark_checkpoints` instead of `./checkpoints` | The compose file's own option for slow shared folders: the checkpoint on a Docker volume keeps Spark's per-trigger overhead flat instead of adding about 2 s from batch 109 on (`docs/latency_report.md`) |
 | `docker-compose.yml` | `archive/` mounted into the Spark container as `ARCHIVE_DIR` | The streaming job moves committed files there, so the landing folder it lists on every trigger stays small (`docs/latency_report.md`) |
 | `docker-compose.yml` | `SPARK_CPUS` passed into the Spark container | The CPU quota does not hide the host's 8 hardware threads from the JVM; jobs run `local[SPARK_CPUS]` so Spark does not oversubscribe its 2-CPU quota |
