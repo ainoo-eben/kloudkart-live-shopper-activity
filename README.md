@@ -326,7 +326,7 @@ rate step by step: today's 26.2 events/s, tripling (79), tripling plus a
 flash sale (158), then 400, 800 and 1,600 events/s, then 2,400 and on up to
 12,800 if freshness still holds. Each step runs 3 minutes. The driver records the rate
 achieved, landed-to-queryable time, container CPU and memory, and alert
-emails, and stops at the first step where freshness breaks.
+emails, and stops at the first step where freshness breaks (any file over 30 s).
 
 ```
 python tools/load_test.py <run id>

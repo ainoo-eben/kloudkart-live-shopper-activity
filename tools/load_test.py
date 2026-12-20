@@ -10,9 +10,10 @@ checker must already be running (docs/runbook.md, section 2). For each step it:
 5. measures landed-to-queryable time for the files that landed during the step
    (from activity.file_ingestion_log), and counts the alert emails in Mailpit.
 
-It stops after the first step that breaks freshness clearly (p95 over the
-target, or no catch-up within CATCH_UP_TIMEOUT_SECONDS), or at which the
-generator cannot reach the rate asked for: that is the generator's ceiling.
+It stops after the first step that breaks freshness (any file over the
+target, as the brief's bar is per file, or no catch-up within
+CATCH_UP_TIMEOUT_SECONDS), or at which the generator cannot reach the rate
+asked for: that is the generator's ceiling.
 
     python tools/load_test.py <run id> [first step]
 
@@ -39,9 +40,10 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT / "jobs"))  # settings.py: shared, needs no Spark or database driver
-from settings import FEED_FILE_GLOB, FEED_FILE_NAME, FRESHNESS_TARGET_SECONDS
+import settings
+from settings import FEED_FILE_GLOB, FEED_FILE_NAME
 
-COHORT = "cohort_1"
+COHORT = "cohort_1"  # the instructor-given cohort (README, Run the feed); each step seeds its own from it
 
 # Today's normal feed: 26.2 events/s (docs/data_findings.md, baseline run).
 NORMAL_RATE = 26.2
@@ -92,6 +94,9 @@ def env_value(name: str, default: str | None = None) -> str:
 
 
 LANDING = PROJECT / env_value("LANDING_DIR", "./landing")
+# This script runs on the host, which does not see .env's variables, so it reads
+# the freshness bar from .env itself, as the containers receive it.
+FRESHNESS_TARGET_SECONDS = float(env_value("FRESHNESS_THRESHOLD_SECONDS", f"{settings.FRESHNESS_TARGET_SECONDS:g}"))
 
 
 def psql(sql: str) -> list[list[str]]:
@@ -104,9 +109,9 @@ def psql(sql: str) -> list[list[str]]:
             "db",
             "psql",
             "-U",
-            env_value("POSTGRES_USER"),
+            env_value("POSTGRES_USER", "kloudkart"),  # compose's default
             "-d",
-            env_value("POSTGRES_DB"),
+            env_value("POSTGRES_DB", "kloudkart"),
             "-tA",
             "-F",
             "|",
@@ -218,15 +223,20 @@ def alerts_between(start: float, end: float) -> str:
 
 def measure(start: float, end: float) -> dict:
     """Latency of the files that landed in [start, end): measure_latency.SUMMARY's figures, through psql."""
+    # Written out again because the host has no database driver to run SUMMARY with.
     row = psql(f"""
+        WITH files AS (
+            SELECT batch_id, data_rows, extract(epoch FROM committed_at - landed_at) AS latency_s
+            FROM activity.file_ingestion_log
+            WHERE landed_at >= to_timestamp({start}) AND landed_at < to_timestamp({end})
+        )
         SELECT count(*), coalesce(sum(data_rows), 0),
-               round(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM committed_at - landed_at))::numeric, 2),
-               round(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM committed_at - landed_at))::numeric, 2),
-               round(max(extract(epoch FROM committed_at - landed_at))::numeric, 2),
-               count(*) FILTER (WHERE committed_at - landed_at > interval '{FRESHNESS_TARGET_SECONDS} seconds'),
+               round(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_s)::numeric, 2),
+               round(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_s)::numeric, 2),
+               round(max(latency_s)::numeric, 2),
+               count(*) FILTER (WHERE latency_s > {FRESHNESS_TARGET_SECONDS}),
                count(DISTINCT batch_id)
-        FROM activity.file_ingestion_log
-        WHERE landed_at >= to_timestamp({start}) AND landed_at < to_timestamp({end})""")[0]
+        FROM files""")[0]
     keys = ["files", "rows", "p50", "p95", "worst", "over_target", "batches"]
     return {key: (float(value) if value else 0.0) for key, value in zip(keys, row)}
 
@@ -278,7 +288,9 @@ def run_step(index: int, rate: float, flash: bool, out_dir: Path) -> dict:
 
 
 def check_ready() -> None:
-    """Exit unless the streaming job is running and no landed file is waiting."""
+    """Exit unless the landing folder exists, the streaming job is running and no landed file is waiting."""
+    if not LANDING.is_dir():
+        sys.exit(f"LANDING_DIR is not a folder on this machine: {LANDING} (the load test needs the host folder)")
     # pgrep exits 1 when no process matches: that is the answer, not an error.
     running = subprocess.run(
         ["docker", "compose", "exec", "-T", "spark", "pgrep", "-f", "stream_job.py"],
@@ -315,8 +327,9 @@ def write_report(run_id: str, results_path: Path) -> str:
     for step in results:
         catch_up = f"not within {CATCH_UP_TIMEOUT_SECONDS}" if step["catch_up"] is None else f"{step['catch_up']:.0f}"
         lines.append(
-            f"| {step['index']} | {step['start']}–{step['end']} | {step['rate']:g} | {'yes' if step['flash'] else 'no'} | "
-            f"{step['achieved']:g} | {step['files']:.0f} | {step['rows']:.0f} | {step['batches']:.0f} | {step['p50']:g} | "
+            f"| {step['index']} | {step['start']}–{step['end']} | {step['rate']:g} | "
+            f"{'yes' if step['flash'] else 'no'} | {step['achieved']:g} | {step['files']:.0f} | "
+            f"{step['rows']:.0f} | {step['batches']:.0f} | {step['p50']:g} | "
             f"{step['p95']:g} | {step['worst']:g} | {step['over_target']:.0f} | "
             f"{catch_up} | "
             f"{step['spark']} | {step['db']} | {step['alerts']} |"
@@ -354,7 +367,9 @@ def main() -> None:
         with results_path.open("a", encoding="utf-8") as results_file:
             results_file.write(json.dumps(result) + "\n")
         print(write_report(run_id, results_path), flush=True)
-        if result["catch_up"] is None or result["p95"] > FRESHNESS_TARGET_SECONDS:
+        if result["files"] == 0 and result["achieved"] > 0:
+            sys.exit(f"step {index}: the generator wrote files but none was logged; is the job reading {LANDING}?")
+        if result["catch_up"] is None or result["over_target"] > 0:
             print("stopping: freshness broke at this step", flush=True)
             break
         if result["achieved"] < GENERATOR_SHORTFALL * rate:
