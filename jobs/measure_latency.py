@@ -45,7 +45,8 @@ SUMMARY = (
     SELECT scenario, count(*) AS files,
            round(percentile_cont(0.50) WITHIN GROUP (ORDER BY latency_s)::numeric, 2) AS p50_s,
            round(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_s)::numeric, 2) AS p95_s,
-           round(percentile_cont(0.99) WITHIN GROUP (ORDER BY latency_s)::numeric, 2) AS p99_s,
+           -- No p99: a run of a few hundred files leaves only a handful above it
+           -- (docs/latency_report.md, Caveats); worst_s is the honest tail.
            round(max(latency_s)::numeric, 2) AS worst_s,
            count(*) FILTER (WHERE latency_s > %(target)s) AS files_over_target,
            CASE WHEN max(latency_s) <= %(target)s THEN 'yes' ELSE 'no' END AS target_met
