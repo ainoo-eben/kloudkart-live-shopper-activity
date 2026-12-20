@@ -70,15 +70,16 @@ COMMITTED_SINCE = """
 
 FIRST_RESPONSE = """\
 Who acts: the on-call data engineer for the shopper-activity pipeline.
+Follow docs/runbook.md, section 4 (the freshness alert fired). In short:
 
-First steps:
 1. Is the streaming job running?
-   docker compose exec spark pgrep -f stream_job.py
-   If not, start it (README, Streaming job). It resumes from its checkpoint
-   and catches up without double counting.
-2. If it is running, read its last log lines. A "progress batch=" line shows
-   which step is slow: latestOffset (listing the landing folder), addBatch
-   (processing and the database write), walCommit/commitOffsets (checkpoint).
+   docker compose exec spark pgrep -af stream_job.py
+   No output means it is not running: follow runbook section 5. It resumes
+   from its checkpoint and catches up without double counting.
+2. If it is running, read its last "progress batch=" lines (runbook section 2)
+   to see which step is slow: latestOffset (listing the landing folder),
+   addBatch (processing and the database write), walCommit/commitOffsets
+   (checkpoint).
 3. Is PostgreSQL up?  docker compose ps db
 4. If the lag is not falling within 15 minutes, tell the Operations analyst
    that the live dashboard is behind, and by how much.
@@ -154,6 +155,18 @@ def send(subject: str, body: str) -> None:
         smtp.send_message(message)
 
 
+def headline(check: Check) -> str:
+    """How far behind the data is, for an email subject: "is N s behind", or why it is unknown."""
+    if not check.db_ok:
+        return "freshness is unknown: the database cannot be read"
+    return f"is {check.lag_s:.0f} s behind"
+
+
+def worst_lag(seconds: float) -> str:
+    """The worst lag seen while firing; infinite means a check could not read the database."""
+    return "unknown (the database could not be read)" if seconds == float("inf") else f"{seconds:.1f} s"
+
+
 def describe(check: Check) -> str:
     if not check.db_ok:
         return f"The database could not be read, so freshness is unknown.\nChecked at: {check.checked_at}\n"
@@ -197,7 +210,7 @@ class AlertState:
 
     def _fire(self, check: Check) -> None:
         send(
-            f"[FIRING] Kloud Kart shopper data is {check.lag_s:.0f} s behind (bar {THRESHOLD_SECONDS:.0f} s)",
+            f"[FIRING] Kloud Kart shopper data {headline(check)} (bar {THRESHOLD_SECONDS:.0f} s)",
             "Shopper events are not queryable within the freshness bar.\n\n" + describe(check) + "\n" + FIRST_RESPONSE,
         )
         self.firing_since, self.last_sent, self.healthy_in_a_row = check.checked_at, time.monotonic(), 0
@@ -208,7 +221,7 @@ class AlertState:
         send(
             f"[CLEARED] Kloud Kart shopper data is fresh again ({check.lag_s:.0f} s behind)",
             f"Freshness is back under {THRESHOLD_SECONDS:.0f} s for {HEALTHY_CHECKS_TO_CLEAR} checks in a row.\n"
-            f"Firing since: {self.firing_since}\nWorst lag while firing: {self.worst_while_firing:.1f} s\n\n"
+            f"Firing since: {self.firing_since}\nWorst lag while firing: {worst_lag(self.worst_while_firing)}\n\n"
             + describe(check),
         )
         log.warning("CLEARED: recovery sent to %s after firing since %s", ALERT_TO, self.firing_since)
@@ -216,8 +229,8 @@ class AlertState:
 
     def _remind(self, check: Check) -> None:
         send(
-            f"[STILL FIRING] Kloud Kart shopper data is {check.lag_s:.0f} s behind",
-            f"Firing since: {self.firing_since}\nWorst lag so far: {self.worst_while_firing:.1f} s\n\n"
+            f"[STILL FIRING] Kloud Kart shopper data {headline(check)}",
+            f"Firing since: {self.firing_since}\nWorst lag so far: {worst_lag(self.worst_while_firing)}\n\n"
             + describe(check)
             + "\n"
             + FIRST_RESPONSE,

@@ -1,0 +1,25 @@
+Freshness checker transitions (/tmp/freshness_alert.log): every line that is not a routine OK check.
+2026-12-20 09:22:12,487 INFO freshness_alert starting: threshold=30s interval=10s clear_after=3 checks reminder=1800s to=data-oncall@kloudkart.example via mailpit:1025
+2026-12-20 09:22:12,506 ERROR freshness_alert check failed: the database cannot be read
+Traceback (most recent call last):
+psycopg.errors.UndefinedTable: relation "activity.file_ingestion_log" does not exist
+LINE 2:     SELECT source_file FROM activity.file_ingestion_log WHER...
+2026-12-20 09:22:12,526 WARNING freshness_alert FIRING: alert sent to data-oncall@kloudkart.example
+2026-12-20 09:22:22,518 INFO freshness_alert check state=FIRING lag=0.0s waiting=0 oldest_waiting=0.0s committed=0 worst_committed=0.0s
+2026-12-20 09:22:32,514 INFO freshness_alert check state=FIRING lag=0.0s waiting=0 oldest_waiting=0.0s committed=0 worst_committed=0.0s
+2026-12-20 09:22:42,524 INFO freshness_alert check state=FIRING lag=6.4s waiting=3 oldest_waiting=6.4s committed=0 worst_committed=0.0s
+2026-12-20 09:22:42,572 WARNING freshness_alert CLEARED: recovery sent to data-oncall@kloudkart.example after firing since 2026-12-20 09:22:12.513597+00:00
+2026-12-20 09:24:12,620 WARNING freshness_alert FIRING: alert sent to data-oncall@kloudkart.example
+2026-12-20 09:24:22,632 INFO freshness_alert check state=FIRING lag=46.4s waiting=16 oldest_waiting=46.4s committed=0 worst_committed=0.0s
+2026-12-20 09:24:32,630 INFO freshness_alert check state=FIRING lag=56.4s waiting=19 oldest_waiting=56.4s committed=0 worst_committed=0.0s
+2026-12-20 09:24:42,672 INFO freshness_alert check state=FIRING lag=66.5s waiting=23 oldest_waiting=66.5s committed=0 worst_committed=0.0s
+2026-12-20 09:24:52,656 INFO freshness_alert check state=FIRING lag=76.5s waiting=26 oldest_waiting=76.5s committed=0 worst_committed=0.0s
+2026-12-20 09:25:03,079 INFO freshness_alert check state=FIRING lag=86.9s waiting=29 oldest_waiting=86.9s committed=0 worst_committed=0.0s
+2026-12-20 09:25:12,727 INFO freshness_alert check state=FIRING lag=96.5s waiting=33 oldest_waiting=96.5s committed=0 worst_committed=0.0s
+2026-12-20 09:25:22,795 INFO freshness_alert check state=FIRING lag=106.6s waiting=36 oldest_waiting=106.6s committed=0 worst_committed=0.0s
+2026-12-20 09:25:32,760 INFO freshness_alert check state=FIRING lag=116.6s waiting=39 oldest_waiting=116.6s committed=0 worst_committed=0.0s
+2026-12-20 09:25:42,796 INFO freshness_alert check state=FIRING lag=125.5s waiting=8 oldest_waiting=21.4s committed=35 worst_committed=125.5s
+2026-12-20 09:25:52,678 INFO freshness_alert check state=FIRING lag=25.3s waiting=1 oldest_waiting=1.2s committed=10 worst_committed=25.3s
+2026-12-20 09:26:02,683 INFO freshness_alert check state=FIRING lag=4.7s waiting=1 oldest_waiting=2.2s committed=3 worst_committed=4.7s
+2026-12-20 09:26:12,694 INFO freshness_alert check state=FIRING lag=5.7s waiting=1 oldest_waiting=0.2s committed=4 worst_committed=5.7s
+2026-12-20 09:26:12,702 WARNING freshness_alert CLEARED: recovery sent to data-oncall@kloudkart.example after firing since 2026-12-20 09:24:12.613476+00:00

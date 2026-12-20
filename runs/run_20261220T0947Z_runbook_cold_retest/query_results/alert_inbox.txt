@@ -1,0 +1,3 @@
+Alert inbox, oldest first (Mailpit API).
+2026-12-20T09:49:02.805Z [FIRING] Kloud Kart shopper data is 31 s behind (bar 30 s)
+2026-12-20T09:50:32.875Z [CLEARED] Kloud Kart shopper data is fresh again (5 s behind)

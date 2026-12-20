@@ -6,7 +6,13 @@ project folder on the host.
 
 Rehearsed on 2026-12-15 by following it word for word: Drill 1
 (`runs/run_20261215T2039Z_drill1_job_killed`) and Drill 2 with its rollback
-(`runs/run_20261215T2047Z_drill2_scoreboard_change`).
+(`runs/run_20261215T2047Z_drill2_scoreboard_change`). Followed cold on
+2026-12-20, for a killed job, by a tester with no access to the code (an AI
+agent standing in for a teammate): the first attempt found a blocker and nine
+smaller gaps (`runs/run_20261220T0922Z_runbook_cold_test`); after the fixes a
+second tester restored service and proved the numbers with no blocker
+(`runs/run_20261220T0947Z_runbook_cold_retest`). The second test's seven
+wording points were fixed afterwards and have not been re-tested.
 
 > **Git Bash on Windows:** put `MSYS_NO_PATHCONV=1` in front of every
 > `docker compose exec` command, or Git Bash rewrites the `/opt/...` paths.
@@ -28,7 +34,7 @@ landing/ ──► streaming job (Spark, in the "spark" container) ──► Pos
    ▼
 archive/opt/kloudkart/landing/   files already stored, moved there by the job
 
-freshness checker (own process) ──► email to data-oncall@kloudkart.example (Mailpit: http://localhost:<MAILPIT_UI_PORT>)
+freshness checker (own process, checks every 10 s) ──► email to data-oncall@kloudkart.example (Mailpit inbox)
 ```
 
 Three facts make recovery safe:
@@ -44,17 +50,31 @@ Three facts make recovery safe:
 
 ## 2. Start, stop, check
 
-Start everything (the job and checker logs go to files inside the container):
+Start everything (the job and checker logs go to files inside the container).
+The third line creates the tables if they do not exist yet, so the checker
+never starts on a database without them; on an existing database it changes
+nothing:
 
 ```bash
 docker compose up -d
 docker compose --profile alerts up -d mailpit
+docker compose exec spark python3 /opt/kloudkart/jobs/apply_schema.py
 docker compose exec -d spark sh -c "spark-submit /opt/kloudkart/jobs/stream_job.py >> /tmp/stream_job.log 2>&1"
 docker compose exec -d spark sh -c "python3 /opt/kloudkart/jobs/freshness_alert.py >> /tmp/freshness_alert.log 2>&1"
 ```
 
-The job applies the database schema itself and resumes from its checkpoint.
-The first batch takes about 6 s while Spark warms up.
+The job resumes from its checkpoint. Expect 20 to 40 s before its first
+`batch=` line while Spark starts, longer if files have piled up in
+`landing/`: the first batch takes all of them (up to 100). Until then
+`pgrep` (below) shows the job, and that is enough.
+
+The alert inbox is a web page. This command prints where it listens, for
+example `0.0.0.0:8025`; open `http://localhost:` followed by the number after
+the colon (`http://localhost:8025` unless `.env` changes it):
+
+```bash
+docker compose port mailpit 8025
+```
 
 Stop the job. This is safe at any moment, for the reasons in section 1:
 
@@ -67,6 +87,12 @@ no output means it is not running:
 
 ```bash
 docker compose exec spark pgrep -af stream_job.py
+```
+
+Check the freshness checker the same way; without it, no alert can reach you:
+
+```bash
+docker compose exec spark pgrep -af freshness_alert.py
 ```
 
 Read its last batches:
@@ -100,7 +126,11 @@ docker compose exec db psql -U kloudkart -d kloudkart -c "SELECT max(committed_a
 | New `batch=` lines while the feed runs | Every 5 s | Every 5 s or later | None | None |
 | Files in `landing/` (`ls landing \| wc -l`) | 0–3 | Growing slowly | Growing by one every 3 s | Growing by one every 3 s |
 | `triggerExecution` in `progress` lines | Under 1,000 ms | Several seconds | No new lines | No new lines |
-| Freshness checker log (`/tmp/freshness_alert.log`) | `state=OK`, lag under 10 s | Lag rising towards 30 s | Lag rising 10 s per check | Lag rising 10 s per check |
+| Freshness checker log (`/tmp/freshness_alert.log`, one line per check, every 10 s) | `state=OK`, lag under 10 s | Lag rising towards 30 s | Lag rising 10 s per check | Lag rising 10 s per check |
+
+If the checker's log has no new line for more than 30 s, the checker itself is
+stalled or dead and no alert can reach you: check it with `pgrep` (section 2)
+and start it again with its line in section 2.
 
 If the feed itself stops, no files land, nothing waits, and the checker stays
 OK. That is a problem upstream of this pipeline. If the shop says it is
@@ -111,9 +141,15 @@ sending but `landing/` gets no new files, escalate to whoever runs the feed.
 An email `[FIRING] Kloud Kart shopper data is N s behind (bar 30 s)` means a
 file landed more than 30 s ago and its rows are not yet queryable. You get
 one email when it fires, one `[CLEARED]` email when it has been healthy for
-30 s, and a reminder every 30 minutes in between.
+30 s, and a reminder every 30 minutes in between. The email itself lists the
+files waiting and the time of the last stored batch.
+
+`[FIRING] Kloud Kart shopper data freshness is unknown: the database cannot be
+read` means the checker could not query PostgreSQL: go straight to step 3.
 
 1. **Is the job running?** (`pgrep`, section 2). If not, follow section 5.
+   Check the freshness checker too (section 2): it must stay running to tell
+   you when the incident is over.
 2. **If it is running, read the last `progress` lines** (section 2) and find
    the large figure:
    - `latestOffset` in seconds: the landing folder is full. Count it with
@@ -124,18 +160,32 @@ one email when it fires, one `[CLEARED]` email when it has been healthy for
      Check that PostgreSQL is up with `docker compose ps db`.
    - `walCommit` or `commitOffsets` in seconds: the checkpoint storage is
      slow. Check that `CHECKPOINT_DIR=spark_checkpoints` is set in `.env`.
-3. **Is PostgreSQL up?** `docker compose ps db` should say `healthy`.
+3. **Is PostgreSQL up?** `docker compose ps db` should say `healthy`. If it
+   is not, see section 9, "PostgreSQL was down".
 4. **If the lag is not falling within 15 minutes,** tell the Operations
    analyst the live dashboard is behind, and by how much.
-5. **After it clears,** run the reconciliation (section 7) and record the
-   times for the post-mortem.
+5. **After it clears,** run the reconciliation (section 7) and record, for the
+   post-mortem (`docs/postmortem.md` is the format): the `[FIRING]` time, the
+   time of the last `batch=` line before the problem, when you restarted or
+   fixed it, the first `batch=` line after, the `[CLEARED]` time, and the
+   reconciliation's result line.
 
-## 5. Drill 1: the job died mid-batch
+## 5. The job is not running (rehearsed as Drill 1: the job killed mid-batch)
 
 **Goal:** bring the job back and prove that nothing was lost and nothing was
 counted twice.
 
 1. **Confirm it is dead.** `pgrep -af stream_job.py` prints nothing.
+   **Find out why,** for the post-mortem: read the end of its log.
+
+   ```bash
+   docker compose exec spark sh -c "tail -n 30 /tmp/stream_job.log"
+   ```
+
+   A Python traceback or `ERROR` line means it crashed: note the error. A log
+   that simply stops after a normal `batch=` or `progress` line means the
+   process was killed from outside (a person, or the machine running out of
+   memory; `docker compose ps` shows whether the container restarted).
 2. **Do not touch** the checkpoint, the landing folder or the tables. The
    checkpoint is what lets the job finish the batch it was in.
 3. **See what was in flight.** Spark records a batch's files before
@@ -146,9 +196,14 @@ counted twice.
    docker compose exec spark sh -c "cd /opt/kloudkart/checkpoints/shopper_events_ingest && echo last batch started: \$(ls offsets | sort -n | tail -1) && echo last batch done: \$(ls commits | sort -n | tail -1)"
    ```
 
-   If started is one higher than done, that batch was in flight. Check that
-   none of it reached the database. Replace `N` with the in-flight batch
-   number; the result should be `0`:
+   - **Started equals done:** nothing was in flight. The job died between
+     batches. The files that arrived since are waiting in `landing/` and go
+     into the next batch. The last `batch=` line and the alert email's
+     "oldest … waiting" file mark when it died. Go to step 4.
+   - **Started is one higher than done:** that batch, `N`, was in flight.
+     Check what of it reached the database: replace `N` below with that
+     number. Batch numbers restart when a checkpoint is replaced (section 8),
+     so the query only looks at the last day:
 
    ```bash
    docker compose exec db psql -U kloudkart -d kloudkart -c "SELECT count(*) FROM activity.file_ingestion_log WHERE batch_id = N AND committed_at > now() - interval '1 day';"
@@ -160,11 +215,15 @@ counted twice.
    gap is a few milliseconds, and a kill can land in it.
    Both cases are safe: on restart Spark re-runs batch `N` with exactly the
    same files, and anything already stored is skipped as a duplicate.
-4. **Start the job** (section 2). Its first lines re-run batch `N`.
-5. **Wait until it has caught up.** `landing/` should hold 0–3 files, and the
-   freshness checker should be back to `state=OK`. Expect a `[FIRING]` email if
-   the job was down more than 30 s, and a `[CLEARED]` email after this.
-6. **Reconcile** (section 7). All checks must pass.
+4. **Start the job** (the `spark-submit` line in section 2). If a batch was in
+   flight, its first batch re-runs batch `N`; otherwise it starts at the next
+   number. Allow 20 to 40 s before the first `batch=` line (section 2).
+5. **Wait until it has caught up.** `landing/` should hold 0–3 files and the
+   checker's lag should be under 10 s. The checker still says `state=FIRING`
+   for 30 s after that (three healthy checks), then `state=OK`, and a
+   `[CLEARED]` email arrives. Expect a `[FIRING]` email if the job was down
+   more than 30 s.
+6. **Reconcile** (section 7). All checks must pass. The feed can keep running.
 
 ## 6. Drill 2: a change to how the scoreboard is aggregated
 
@@ -234,7 +293,9 @@ backfill, not covered here: escalate before promising Operations a date.
 
 ## 7. Reconcile: prove the numbers are exactly right
 
-Run it when the job has caught up:
+Run it when the job has caught up. The feed can keep running: a file that
+landed less than 30 s ago and is not stored yet is counted as waiting, not as
+missing.
 
 ```bash
 docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
@@ -242,7 +303,7 @@ docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
 
 | Section | Must show |
 |---|---|
-| The feed against the file ingestion log | `feed_files_not_logged` = 0, `logged_files_not_in_feed` = 0, `files_with_different_rows` = 0. Every file the feed delivered was stored with every one of its rows, counted independently of Spark |
+| The feed against the file ingestion log | `feed_files_not_logged` = 0, `logged_files_not_in_feed` = 0, `files_with_different_rows` = 0. Every file the feed delivered was stored with every one of its rows, counted independently of Spark. `files_waiting_within_target` (landed under 30 s ago, not stored yet) can be above 0 while the feed runs; it is not a failure. A file waiting longer fails the check |
 | File ingestion log | `data_rows` = `inserted` + `duplicates` + `quarantined` |
 | Stored tables against the log | `events_stored` = `events_logged`, `events_without_file_log` = 0 |
 | Scoreboard totals against the event table | Each pair of columns equal |
