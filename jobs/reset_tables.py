@@ -36,7 +36,8 @@ def main() -> int:
         return 1
     with connect_database() as connection, connection.transaction():
         connection.execute(f"TRUNCATE {', '.join(PIPELINE_TABLES)}")
-    log.info("emptied %s", ", ".join(PIPELINE_TABLES))
+        target = f"database {connection.info.dbname} on {connection.info.host}"
+    log.info("emptied %s in %s", ", ".join(PIPELINE_TABLES), target)
     return 0
 
 
