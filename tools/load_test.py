@@ -18,7 +18,8 @@ generator cannot reach the rate asked for: that is the generator's ceiling.
 
 Each step's result is appended to runs/<run id>/query_results/load_test_steps.jsonl
 as soon as it is measured, and load_test.md is rebuilt from that file after every
-step, so an interrupted test resumes with the first step it has not finished.
+step. Run again with the same run id, an interrupted test resumes with the first
+step that file does not hold yet; [first step] overrides that.
 One generator log per step and attempt is kept next to them.
 """
 
@@ -38,8 +39,7 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT / "jobs"))  # settings.py: shared, needs no Spark or database driver
-from settings import FEED_FILE_GLOB, FEED_FILE_NAME
-from settings import FRESHNESS_TARGET_SECONDS as TARGET_SECONDS
+from settings import FEED_FILE_GLOB, FEED_FILE_NAME, FRESHNESS_TARGET_SECONDS
 
 COHORT = "cohort_1"
 
@@ -79,7 +79,11 @@ ENV = {**os.environ, "MSYS_NO_PATHCONV": "1"}
 
 def env_value(name: str, default: str | None = None) -> str:
     """A non-secret setting from .env (names, ports, folders; never the password), else the compose default."""
-    for line in (PROJECT / ".env").read_text(encoding="utf-8").splitlines():
+    try:
+        settings = (PROJECT / ".env").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise SystemExit(".env not found: copy .env.example to .env first (README, Setup)") from None
+    for line in settings.splitlines():
         if line.startswith(f"{name}="):
             return line.split("=", 1)[1].strip()
     if default is None:
@@ -162,7 +166,12 @@ class StatsSampler(threading.Thread):
             cwd=PROJECT,
             check=True,
         ).stdout
-        self.names = dict(reversed(line.split()) for line in names.splitlines() if line.split()[0] in ("spark", "db"))
+        self.names = {}  # container name -> service, for the services measured
+        for line in names.splitlines():
+            fields = line.split()
+            if len(fields) == 2 and fields[0] in ("spark", "db"):
+                service, container = fields
+                self.names[container] = service
         self.samples: dict[str, list[tuple[float, float]]] = {service: [] for service in self.names.values()}
         self.stop = threading.Event()
 
@@ -198,12 +207,12 @@ def alerts_between(start: float, end: float) -> str:
         messages = json.load(urllib.request.urlopen(mailpit_api, timeout=MAILPIT_TIMEOUT_SECONDS))["messages"]
     except OSError:
         return "Mailpit unreachable"
-    subjects = [
-        message["Subject"].split("]")[0] + "]"
-        for message in messages
-        if start <= calendar.timegm(time.strptime(message["Created"][:19], "%Y-%m-%dT%H:%M:%S")) <= end
-    ]
-    return ", ".join(sorted(subjects)) if subjects else "none"
+    sent = []  # (sent at, "[FIRING]" or "[CLEARED]" ...) for the emails inside the step
+    for message in messages:
+        sent_at = calendar.timegm(time.strptime(message["Created"][:19], "%Y-%m-%dT%H:%M:%S"))
+        if start <= sent_at <= end:
+            sent.append((sent_at, message["Subject"].split("]")[0] + "]"))
+    return ", ".join(kind for _, kind in sorted(sent)) if sent else "none"
 
 
 def measure(start: float, end: float) -> dict:
@@ -213,7 +222,7 @@ def measure(start: float, end: float) -> dict:
                round(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM committed_at - landed_at))::numeric, 2),
                round(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM committed_at - landed_at))::numeric, 2),
                round(max(extract(epoch FROM committed_at - landed_at))::numeric, 2),
-               count(*) FILTER (WHERE committed_at - landed_at > interval '{TARGET_SECONDS} seconds'),
+               count(*) FILTER (WHERE committed_at - landed_at > interval '{FRESHNESS_TARGET_SECONDS} seconds'),
                count(DISTINCT batch_id)
         FROM activity.file_ingestion_log
         WHERE landed_at >= to_timestamp({start}) AND landed_at < to_timestamp({end})""")[0]
@@ -246,9 +255,10 @@ def run_step(index: int, rate: float, flash: bool, out_dir: Path) -> dict:
     sampler.stop.set()
     sampler.join()
     catch_up = wait_caught_up(CATCH_UP_TIMEOUT_SECONDS)
-    achieved = float(
-        re.search(r"achieved ([\d,]+) events/s", log_path.read_text(encoding="utf-8")).group(1).replace(",", "")
-    )
+    achieved_line = re.search(r"achieved ([\d,]+) events/s", log_path.read_text(encoding="utf-8"))
+    if achieved_line is None:
+        raise SystemExit(f"step {index}: the generator did not report its achieved rate; see {log_path}")
+    achieved = float(achieved_line.group(1).replace(",", ""))
     result = measure(start, end)
     result.update(
         index=index,
@@ -291,13 +301,13 @@ def write_report(run_id: str, results_path: Path) -> str:
             f"Each step: {STEP_MINUTES} min of feed at the rate asked, then wait until no landed file is "
             f"waiting to be stored (catch-up: seconds after the feed stopped). Latency covers the files that "
             f"landed during the step. Container CPU while the feed ran: mean / peak (100% = one CPU; Spark is "
-            f"limited to 2 CPUs), and peak memory."
+            f"limited to {env_value('SPARK_CPUS', '2')} CPUs), and peak memory."
         ),
         "",
         (
             "| step | UTC | asked events/s | flash sale | achieved events/s | files | rows | batches | "
-            "p50 s | p95 s | worst s | files over 30 s | catch-up after step s | Spark CPU / mem | PostgreSQL CPU / mem "
-            "| alert emails |"
+            f"p50 s | p95 s | worst s | files over {FRESHNESS_TARGET_SECONDS:g} s | catch-up after step s | "
+            "Spark CPU / mem | PostgreSQL CPU / mem | alert emails |"
         ),
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
@@ -315,13 +325,21 @@ def write_report(run_id: str, results_path: Path) -> str:
     return report
 
 
+def next_unfinished_step(results_path: Path) -> int:
+    """The step after the last one recorded, so a re-run resumes instead of repeating steps."""
+    if not results_path.exists():
+        return 1
+    lines = results_path.read_text(encoding="utf-8").splitlines()
+    return max((json.loads(line)["index"] for line in lines if line), default=0) + 1
+
+
 def main() -> None:
     if len(sys.argv) not in (2, 3):
         sys.exit("usage: python tools/load_test.py <run id> [first step]")
     run_id = sys.argv[1]
-    first_step = int(sys.argv[2]) if len(sys.argv) == 3 else 1
     out_dir = PROJECT / "runs" / run_id
     results_path = out_dir / "query_results" / "load_test_steps.jsonl"
+    first_step = int(sys.argv[2]) if len(sys.argv) == 3 else next_unfinished_step(results_path)
     results_path.parent.mkdir(parents=True, exist_ok=True)
     check_ready()
 
@@ -335,7 +353,7 @@ def main() -> None:
         with results_path.open("a", encoding="utf-8") as results_file:
             results_file.write(json.dumps(result) + "\n")
         print(write_report(run_id, results_path), flush=True)
-        if result["catch_up"] is None or result["p95"] > TARGET_SECONDS:
+        if result["catch_up"] is None or result["p95"] > FRESHNESS_TARGET_SECONDS:
             print("stopping: freshness broke at this step", flush=True)
             break
         if result["achieved"] < GENERATOR_SHORTFALL * rate:
