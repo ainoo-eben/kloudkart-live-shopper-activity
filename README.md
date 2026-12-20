@@ -36,6 +36,7 @@ In the brief's order of deliverables:
 
 - The timings are specific to Docker Desktop's shared folders on Windows (`docs/latency_report.md`, Caveats).
 - Recovery from a PostgreSQL outage is written down but not rehearsed (`docs/runbook.md`, section 9).
+- The runbook was followed cold by AI agents standing in for a teammate, not by a person (`docs/runbook.md`, header).
 - A file read while still being written is caught afterwards by the per-file reconciliation, not prevented (F-12).
 - A late correction can change a settled scoreboard minute or a closed Finance day; it is counted and reported, never dropped (ADR-003).
 - The Kafka stretch was not attempted. The provided Redpanda service and the Kafka jars in `spark/Dockerfile` are left in place, unused.
@@ -298,11 +299,16 @@ analyst the live dashboard is behind.
 job; how to tell healthy from slow, stuck or dead; what to do when the
 freshness alert fires; step-by-step recovery for a killed job (Drill 1) and for
 a change to the scoreboard's aggregation (Drill 2); and when the checkpoint may
-be deleted. Both drills were rehearsed by following it word for word.
+be deleted. Both drills were rehearsed by following it word for word, and the
+killed-job recovery was then followed cold, twice, by a tester with no access
+to the code: an AI agent standing in for the teammate the brief asks for, not a
+person.
 
 | Drill | Result | Evidence |
 |---|---|---|
 | 1: job killed (`kill -9`) at the moment its database transaction was open | The in-flight batch had committed in PostgreSQL but not in Spark's checkpoint; on restart it re-ran with the same files and inserted nothing. All 120 files and 9,501 rows the feed delivered are stored, each file with its exact row count; scoreboard 0 mismatches | `runs/run_20261215T2039Z_drill1_job_killed/query_results/` |
+| Runbook followed cold, first attempt: job killed during a live feed on a fresh copy | Service restored 29 s after the tester started reading, but the reconciliation could not pass while the feed ran (it counted a file landed seconds earlier as missing); also a false alarm on a brand-new database and nine smaller gaps. All fixed. Nothing was lost: 160 files and 12,600 rows once the feed ended | `runs/run_20261220T0922Z_runbook_cold_test/query_results/tester_report.md` |
+| Runbook followed cold, second attempt, after the fixes | No blocker. Restart 21 s after the tester started reading; `[CLEARED]` 72 s in; reconciliation PASSED during the live feed, and over all 143 files and 11,790 rows after it | `runs/run_20261220T0947Z_runbook_cold_retest/query_results/tester_report.md` |
 | 2: scoreboard switched from 1-minute to 5-minute windows during a live feed, then rolled back | Checkpoint kept; history rebuilt from the event table in one transaction; events identical before and after; 0 windows of the old size left; totals equal the event table; 0 mismatches after the switch and after the rollback; no alert | `runs/run_20261215T2047Z_drill2_scoreboard_change/query_results/` |
 
 ## Load test
