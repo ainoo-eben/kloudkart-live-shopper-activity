@@ -32,6 +32,7 @@ HEADER_FIRST_FIELD = "event_id"
 LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 # The brief's freshness bar: rows queryable within 30 s of their file landing.
+# One name in code for it; .env and compose set it as FRESHNESS_THRESHOLD_SECONDS.
 FRESHNESS_TARGET_SECONDS = float(os.environ.get("FRESHNESS_THRESHOLD_SECONDS", "30"))
 # A scoreboard minute is settled 30 minutes after it ends; later events are
 # late corrections, counted and reported (ADR-003).

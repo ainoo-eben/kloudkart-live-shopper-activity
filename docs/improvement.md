@@ -78,9 +78,10 @@ reasons):
 
 ## What it cost
 
-- **Build:** one SQL file of 70 lines, plus its demonstration.
+- **Build:** one SQL file of 75 lines, plus its demonstration.
 - **Run:** nothing stored and no new process. The view computes on demand
-  from the scoreboard in 0.65 ms
+  from the scoreboard in 0.65 ms (measured on the machine stated in the
+  README, Measured on)
   (`EXPLAIN ANALYZE`, in the same evidence file).
 - **Limits:**
   - It compares with the previous two hours. If a sale starts badly and

@@ -9,7 +9,7 @@
 Events reach the landing folder well after they happen
 (`docs/data_findings.md`, F-05; profiled feed, 31,262 countable rows):
 
-| Time from event to file landing | Events | Share |
+| Time from event to file landing | Countable rows | Share |
 |---|---|---|
 | Within 30 s | 29,810 | 95.36% |
 | 30 s to 2 min | 357 | 1.14% |
@@ -55,7 +55,7 @@ what is counted.**
 
 **Why 30 minutes:**
 
-- **Coverage.** It covers 99.58% of events: everything but the 131 in the
+- **Coverage.** It covers 99.58% of countable rows: everything but the 131 in the
   long tail.
 - **It ends at the natural break.** Lateness falls off across 2 to 30 minutes
   (964 events, the 99th percentile at 20 minutes). After that only a thin
@@ -74,7 +74,7 @@ what is counted.**
 - **Why it is attractive:** the standard streaming design. Windows close for
   good, and Spark's state stays bounded.
 - **Why rejected:**
-  - It drops the 131 latest events (0.42%), including 3 purchases worth
+  - It drops the 131 latest rows (0.42%), including 3 purchases worth
     GHS 4,987.70. The scoreboard and Finance would then disagree, which is the
     problem Nana hired me to fix.
   - The bounded-state benefit does not apply here: the recount design keeps

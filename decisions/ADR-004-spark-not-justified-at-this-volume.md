@@ -53,6 +53,17 @@ full 100-file batches of about 17,000 rows at 2,400 events per second:
 - The two run one after the other, giving about 1,480 rows per second end to
   end.
 
+That is below the 1,600 events per second that step 6 held. The breakdown
+was measured after the load test, in full 100-file batches, on an event table
+already holding over 1.5 million rows (1,757,685 after the breakdown, in
+`run_20261215T2245Z_late_data_report`, less at most 216,000 from its own 1.5
+minutes at 2,400 events per second); step 6 ran in smaller batches on a
+smaller table. A likely reason, not one I measured separately, is that inserts
+and the scoreboard recount slow as the table and its index grow. So in this
+ADR "the measured ceiling" means what the load test showed: held at 1,600
+events per second, broke at 2,400; the 1,480 figure is the conservative
+end-to-end rate.
+
 So the database write, not Spark, is the larger part of the ceiling. Every
 row also passes through one Python process to reach PostgreSQL in one
 transaction. That is what makes each batch all-or-nothing, and it means
@@ -75,30 +86,9 @@ running in production. The Spark pipeline in this repository meets every
 requirement and stays the reference build. Its feed rules and its SQL carry
 over to the simpler design unchanged.
 
-## Alternatives considered
+### The chosen design: one Python process
 
-### Alternative A: Keep Spark Structured Streaming in production (the build in this repository)
-
-- **How it would work:** as built: a file-source stream with a 5-second
-  trigger, `foreachBatch` into one PostgreSQL transaction per batch, and a
-  checkpoint in a Docker volume.
-- **Why it is attractive:** it is built and proven:
-  - 30 s held up to 61 times today's feed (1,600 events per second);
-  - crash recovery and re-uploads are rehearsed;
-  - the same API reads from Kafka if the folder is ever replaced by a queue.
-- **Why rejected:** its costs buy nothing at this volume.
-  - At today's volume Spark used 1.25 GB of memory and a quarter of a CPU on
-    average. Most of that is per-trigger overhead: at step 3, bigger files
-    meant fewer of them, and CPU fell from 39% to 14% while rows doubled.
-  - It needs a JVM, a 6-second warm-up, and a checkpoint to look after.
-  - It brought two shared-folder problems that each would have broken
-    freshness within hours (`docs/latency_report.md`).
-  - On these 2 CPUs its share of the work, at 3,783 rows per second, was
-    slower than one plain Python core at 6,829.
-
-### Alternative B: One Python process (chosen)
-
-- **How it would work:**
+- **How it works:**
   - Every 5 s, list the landing folder for files not yet in
     `activity.file_ingestion_log`.
   - Read each file and apply the feed contract in plain Python, as the
@@ -111,7 +101,7 @@ over to the simpler design unchanged.
   The file log, written in the same transaction as the events, records which
   files are done. That replaces Spark's checkpoint, with no gap between "in
   the database" and "marked done" (see Drill 1 in `docs/runbook.md`).
-- **Why it is attractive:**
+- **Why it is the right size:**
   - At today's volume, cleaning needs about 0.4% of one CPU (26.2 of 6,829
     rows per second). At tripling with a flash sale it needs about 2.3%.
   - The database write at 158 events per second uses about 6.5% of the
@@ -119,9 +109,30 @@ over to the simpler design unchanged.
   - No JVM, no warm-up, no checkpoint and no cluster.
   - Its ceiling is the same shared write path as Spark's, so it gives up
     nothing in throughput.
-- **Why rejected:** not rejected; chosen.
 
-### Alternative C: PostgreSQL alone, loading files on a schedule
+## Alternatives considered
+
+### Alternative A: Keep Spark Structured Streaming in production (the build in this repository)
+
+- **How it would work:** as built: a file-source stream with a 5-second
+  trigger, `foreachBatch` into one PostgreSQL transaction per batch, and a
+  checkpoint in a Docker volume.
+- **Why it is attractive:** it is built and proven:
+  - 30 s held up to 61 times today's feed (1,600 events per second);
+  - crash recovery and re-uploads are rehearsed;
+  - the same API reads from Kafka if the folder is ever replaced by a queue.
+- **Why rejected:** its costs buy nothing at this volume.
+  - At today's volume Spark used 1,250 MiB of memory and a quarter of a CPU on
+    average. Most of that is per-trigger overhead: at step 3, bigger files
+    meant fewer of them, and CPU fell from 39% to 14% while rows doubled.
+  - It needs a JVM, 20 to 40 s from start to its first batch (the runbook,
+    section 2), and a checkpoint to look after.
+  - It brought two shared-folder problems that each would have broken
+    freshness within hours (`docs/latency_report.md`).
+  - On these 2 CPUs its share of the work, at 3,783 rows per second, was
+    slower than one plain Python core at 6,829.
+
+### Alternative B: PostgreSQL alone, loading files on a schedule
 
 - **How it would work:** a scheduled job runs `COPY` from each new file into
   staging, and SQL applies the feed rules.
@@ -134,7 +145,7 @@ over to the simpler design unchanged.
   - Something still has to find, move and archive files, which brings back
     the process this alternative was meant to remove.
 
-### Alternative D: Spark with parallel writes from executors
+### Alternative C: Spark with parallel writes from executors
 
 - **How it would work:** each Spark task writes its own partition to
   PostgreSQL over JDBC, in parallel, to raise the ceiling.

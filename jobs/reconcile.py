@@ -16,7 +16,8 @@ Read-only. Prints a markdown report:
 It can run while the feed is live. A file still in the landing folder that
 landed less than the freshness target (30 s) ago has not missed anything yet:
 it is reported as waiting, not as missing. Any other file of the feed that is
-not in the log fails the check. Compare "events stored" before and after a
+not in the log fails the check. A file committed after the folder listing
+started may have landed after it, so it is reported as landed during the check. Compare "events stored" before and after a
 replay or a crash to prove nothing was counted twice.
 
     docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
@@ -110,7 +111,7 @@ SCOREBOARD_MISMATCHES = f"""
                count(*) FILTER (WHERE event_type = 'add_to_cart') AS carts,
                count(*) FILTER (WHERE event_type = 'purchase')    AS purchases
         FROM activity.shopper_events
-        GROUP BY 1, 2
+        GROUP BY category, window_start
     )
     SELECT count(*) AS windows_checked,
            count(*) FILTER (WHERE board.category IS NULL OR recount.category IS NULL
@@ -136,15 +137,20 @@ FEED_AGAINST_LOG = """
                 SELECT 1 FROM activity.file_ingestion_log logged
                  WHERE logged.source_file = feed.source_file)
                AND source_file = ANY(%(waiting)s::text[]))                 AS files_waiting_within_target,
-           (SELECT count(*) FROM activity.file_ingestion_log logged WHERE NOT EXISTS (
+           (SELECT count(*) FROM activity.file_ingestion_log logged
+             WHERE logged.committed_at < %(listed_at)s AND NOT EXISTS (
                 SELECT 1 FROM feed WHERE feed.source_file = logged.source_file)) AS logged_files_not_in_feed,
+           (SELECT count(*) FROM activity.file_ingestion_log logged
+             WHERE logged.committed_at >= %(listed_at)s AND NOT EXISTS (
+                SELECT 1 FROM feed WHERE feed.source_file = logged.source_file)) AS files_landed_during_check,
            (SELECT count(*) FROM feed JOIN activity.file_ingestion_log logged USING (source_file)
              WHERE logged.data_rows <> feed.data_rows)                     AS files_with_different_rows
 """
 # Events by lateness against the freshness bar and the settling threshold
 # (ADR-003): events after the threshold are still counted, and reported here.
-EVENTS_BY_LATENESS = """
-    SELECT CASE WHEN landed_at - event_time <= make_interval(secs => %(target_s)s) THEN '1. within 30 s'
+EVENTS_BY_LATENESS = f"""
+    SELECT CASE WHEN landed_at - event_time <= make_interval(secs => %(target_s)s)
+                     THEN '1. within {FRESHNESS_TARGET_SECONDS:g} s'
                 WHEN landed_at - event_time <= make_interval(secs => %(settled_s)s)
                      THEN '2. within the settling threshold'
                 ELSE '3. after the threshold: a late correction' END AS lateness,
@@ -153,8 +159,8 @@ EVENTS_BY_LATENESS = """
            coalesce(sum(revenue_ghs), 0)                    AS revenue_ghs,
            count(*) FILTER (WHERE (landed_at AT TIME ZONE 'UTC')::date > event_date) AS landed_on_a_later_day
     FROM activity.shopper_events
-    GROUP BY 1
-    ORDER BY 1
+    GROUP BY lateness
+    ORDER BY lateness
 """
 QUARANTINE_BY_REASON = """
     SELECT quarantine_reason, count(*) AS lines
@@ -199,7 +205,7 @@ FEED_AGAINST_LOG_GATE = zero("feed_files_not_logged", "logged_files_not_in_feed"
 SECTIONS = [
     ("File ingestion log: data rows = inserted + duplicates + quarantined", FILE_LOG_TOTALS, balanced),
     (
-        "Stored tables against the log",
+        "Stored tables against the log (a repeated quarantined line is stored once, logged per arrival)",
         STORED_VS_LOGGED,
         lambda rows: equal(("events_stored", "events_logged"))(rows) + zero("events_without_file_log")(rows),
     ),
@@ -268,13 +274,17 @@ def print_table(
 
 def main() -> None:
     print("# Reconciliation")
-    feed, within_target = count_feed_rows()
     with connect_database() as connection:
+        # The database's clock when the folder listing starts: a file the job
+        # commits after this may have landed after the listing, so it is
+        # reported, not failed (files_landed_during_check).
+        listed_at = connection.execute("SELECT clock_timestamp()").fetchone()[0]
+        feed, within_target = count_feed_rows()
         rows = print_table(
             connection,
             "The feed against the file ingestion log (files in landing and archive)",
             FEED_AGAINST_LOG,
-            {"names": list(feed), "rows": list(feed.values()), "waiting": within_target},
+            {"names": list(feed), "rows": list(feed.values()), "waiting": within_target, "listed_at": listed_at},
         )
         failures = FEED_AGAINST_LOG_GATE(rows)
         for title, sql, gate in SECTIONS:

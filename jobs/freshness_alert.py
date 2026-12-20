@@ -30,8 +30,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from database import connect_database
-from settings import FEED_FILE_GLOB, LANDING_DIR, setup_logging
-from settings import FRESHNESS_TARGET_SECONDS as THRESHOLD_SECONDS
+from settings import FEED_FILE_GLOB, FRESHNESS_TARGET_SECONDS, LANDING_DIR, setup_logging
 
 # A breach is noticed at most one interval late. 10 s is a third of the bar and
 # costs one small query and one folder listing per check.
@@ -176,7 +175,7 @@ def describe(check: Check) -> str:
         else "\n"
     )
     return (
-        f"Freshness lag: {check.lag_s:.1f} s (threshold {THRESHOLD_SECONDS:.0f} s)\n"
+        f"Freshness lag: {check.lag_s:.1f} s (threshold {FRESHNESS_TARGET_SECONDS:.0f} s)\n"
         f"Files landed but not yet queryable: {check.files_waiting}{waiting}"
         f"Files committed since the last check: {check.files_committed}, "
         f"worst landed-to-queryable {check.worst_committed_s:.1f} s\n"
@@ -196,7 +195,7 @@ class AlertState:
 
     def step(self, check: Check) -> None:
         """Act on one check. If an email cannot be sent, the state is not changed, so the next check sends it again."""
-        breached = check.lag_s > THRESHOLD_SECONDS
+        breached = check.lag_s > FRESHNESS_TARGET_SECONDS
         if self.firing_since is None:
             if breached:
                 self._fire(check)
@@ -210,7 +209,7 @@ class AlertState:
 
     def _fire(self, check: Check) -> None:
         send(
-            f"[FIRING] Kloud Kart shopper data {headline(check)} (bar {THRESHOLD_SECONDS:.0f} s)",
+            f"[FIRING] Kloud Kart shopper data {headline(check)} (bar {FRESHNESS_TARGET_SECONDS:.0f} s)",
             "Shopper events are not queryable within the freshness bar.\n\n" + describe(check) + "\n" + FIRST_RESPONSE,
         )
         self.firing_since, self.last_sent, self.healthy_in_a_row = check.checked_at, time.monotonic(), 0
@@ -220,7 +219,7 @@ class AlertState:
     def _clear(self, check: Check) -> None:
         send(
             f"[CLEARED] Kloud Kart shopper data is fresh again ({check.lag_s:.0f} s behind)",
-            f"Freshness is back under {THRESHOLD_SECONDS:.0f} s for {HEALTHY_CHECKS_TO_CLEAR} checks in a row.\n"
+            f"Freshness is back under {FRESHNESS_TARGET_SECONDS:.0f} s for {HEALTHY_CHECKS_TO_CLEAR} checks in a row.\n"
             f"Firing since: {self.firing_since}\nWorst lag while firing: {worst_lag(self.worst_while_firing)}\n\n"
             + describe(check),
         )
@@ -243,7 +242,7 @@ def main() -> None:
     setup_logging()
     log.info(
         "starting: threshold=%.0fs interval=%.0fs clear_after=%d checks reminder=%.0fs to=%s via %s:%d",
-        THRESHOLD_SECONDS,
+        FRESHNESS_TARGET_SECONDS,
         CHECK_INTERVAL_SECONDS,
         HEALTHY_CHECKS_TO_CLEAR,
         REMINDER_INTERVAL_SECONDS,

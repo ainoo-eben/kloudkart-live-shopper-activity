@@ -35,12 +35,15 @@ SECONDS_PER_DAY = 24 * 60 * 60
 # Lateness = file landing time minus event time. Bucket edges in seconds, chosen
 # to separate normal jitter, the minutes-late tail and the hours-late tail; two
 # edges are the freshness bar and the settling threshold (ADR-003).
+# Labels are numbered so the report sorts them in order of lateness.
+TARGET_LABEL = f"{FRESHNESS_TARGET_SECONDS:g} s"
+SETTLED_LABEL = f"{SETTLED_AFTER_SECONDS / 60:g} min"
 LATENESS_BUCKETS = [
-    (0, FRESHNESS_TARGET_SECONDS, "0-30 s"),
-    (FRESHNESS_TARGET_SECONDS, 120, "30 s-2 min"),
-    (120, SETTLED_AFTER_SECONDS, "2-30 min"),
-    (SETTLED_AFTER_SECONDS, SECONDS_PER_DAY, "30 min-24 h"),
-    (SECONDS_PER_DAY, None, "over 24 h"),
+    (0, FRESHNESS_TARGET_SECONDS, f"1. 0-{TARGET_LABEL}"),
+    (FRESHNESS_TARGET_SECONDS, 120, f"2. {TARGET_LABEL}-2 min"),
+    (120, SETTLED_AFTER_SECONDS, f"3. 2 min-{SETTLED_LABEL}"),
+    (SETTLED_AFTER_SECONDS, SECONDS_PER_DAY, f"4. {SETTLED_LABEL}-24 h"),
+    (SECONDS_PER_DAY, None, "5. over 24 h"),
 ]
 LATENESS_PERCENTILES = [0.5, 0.95, 0.99, 0.999]
 SEQUENCE_PATTERN = r"^events_(\d+)_"
@@ -226,7 +229,7 @@ def profile_lateness(events: DataFrame) -> None:
             else (F.col("lateness_s") >= lower) & (F.col("lateness_s") < upper)
         )
         bucket = F.when(condition, label) if bucket is None else bucket.when(condition, label)
-    bucket = bucket.otherwise("negative (event after landing)")
+    bucket = bucket.otherwise("0. negative (event after landing)")
     print_table(
         "Lateness: landing time minus event time", countable.groupBy(bucket.alias("bucket")).count().orderBy("bucket")
     )

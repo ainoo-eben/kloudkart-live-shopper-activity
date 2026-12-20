@@ -21,9 +21,12 @@ was lost or counted twice.
 
 ## Timeline
 
-All times UTC, from the job's log, the freshness checker's log, the database
-and the mail inbox (`timeline.txt`, `job_and_checker_excerpt.txt`,
-`runbook_section5_steps.txt`, `mailpit_inbox.txt`).
+All times UTC, from the job's log, the freshness checker's log, the
+generator's log, the database and the mail inbox (`timeline.txt`,
+`job_and_checker_excerpt.txt`, `feed_and_check_lines.txt`,
+`runbook_section5_steps.txt`, `mailpit_inbox.txt`). Measured with the Spark
+container limited to 2 CPUs and 4 GB of memory, on an Intel Core i7-1165G7
+laptop (README, Measured on).
 
 | Time | What happened |
 |---|---|
@@ -81,8 +84,8 @@ and the mail inbox (`timeline.txt`, `job_and_checker_excerpt.txt`,
    seconds from kill to restart in a drill where the responder was ready.
    At night it would last until someone reads the email.
 2. **The database and Spark record "done" separately.** The database
-   committed batch 24 at 20:42:25.703. Spark would have recorded it 25
-   milliseconds later, but the kill came first. Spark therefore re-ran the
+   committed batch 24 at 20:42:25.703, and the kill came 25 milliseconds
+   later, before Spark had recorded the batch as done. Spark therefore re-ran the
    batch on restart. The key on every table made the re-run harmless, but
    the gap exists by design and every restart re-runs at most one batch.
 3. **The alert is bounded by its threshold.** It cannot speak before a file
@@ -112,7 +115,7 @@ and the mail inbox (`timeline.txt`, `job_and_checker_excerpt.txt`,
 |---|---|---|---|
 | 1 | Run the streaming job and the freshness checker as services that restart automatically when they die (a compose service with a restart policy), so a crash costs one restart, not a human response | Ebenezer Ainoo, data engineer | 2027-01-05 |
 | 2 | Point the alert at a channel someone watches out of hours (the on-call phone or a team inbox, not a test mail catcher) | Nana Adjei to name the channel; Ebenezer Ainoo to configure `ALERT_TO` | 2027-01-05 |
-| 3 | Rehearse a database outage, the one recovery path in the runbook not yet tested | On-call data engineer | 2027-01-12 |
+| 3 | Rehearse a database outage, the one recovery path in the runbook not yet tested | Ebenezer Ainoo, data engineer | 2027-01-12 |
 | 4 | Repeat this drill on the simpler single-process design before switching to it (ADR-004) | Ebenezer Ainoo, data engineer | Before the switch |
 | 5 | Use `stream_job.py`, not any Spark program, to check and stop the job | Ebenezer Ainoo, data engineer | Done, 2026-12-15 |
 

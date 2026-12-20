@@ -56,7 +56,7 @@ All runtime components are pinned:
 |---|---|---|
 | PostgreSQL | 16.16 | `docker-compose.yml` |
 | Spark (Scala 2.13, Java 17, Python 3.10.12) | 4.1.3 | `spark/Dockerfile` |
-| PostgreSQL JDBC driver | 42.7.13 | `spark/Dockerfile` |
+| PostgreSQL JDBC driver (provided, unused: the pipeline writes through psycopg) | 42.7.13 | `spark/Dockerfile` |
 | psycopg | 3.3.6 | `spark/Dockerfile` |
 
 ## Setup
@@ -291,7 +291,7 @@ analyst the live dashboard is behind.
 | Test | Result | Evidence |
 |---|---|---|
 | Streaming job killed (`kill -9`) at 20:25:53Z during a live feed, restarted at 20:27:56Z | FIRING email at 20:26:25Z (oldest waiting file 34 s old); lag peaked at 147.5 s; the restarted job caught up on 46 files in one batch by 20:28:18Z (`restart_first_batches.txt`); CLEARED email at 20:28:55Z after three healthy checks; 2 emails in total for the outage; all 12,607 rows reconciled | `runs/run_20261215T2023Z_freshness_alert/query_results/mailpit_inbox.md`, `freshness_checker_log.txt`, `reconcile.md` |
-| After the code audit: job stopped with the runbook's stop command at 23:18:22Z during a live feed, restarted at 23:19:22Z | FIRING email at 23:18:57Z (35 s behind); the 28 waiting files stored in one batch at 23:19:47Z; CLEARED email at 23:20:17Z after three healthy checks; 2 emails; reconcile PASSED over all 10,694 files and 1,780,895 rows | `runs/run_20261215T2316Z_refactor_end_to_end/query_results/timeline.txt`, `alert_transitions.txt`, `mailpit_inbox.txt`, `reconcile.md` |
+| After the code audit: job stopped with the runbook's stop command at 23:18:22Z during a live feed, restarted at 23:19:22Z | FIRING email at 23:18:57Z (35 s behind); 23 waiting files stored in one batch at 23:19:38Z, 28 by the next check at 23:19:47Z; CLEARED email at 23:20:17Z after three healthy checks; 2 emails; reconcile PASSED over all 10,694 files and 1,780,895 rows | `runs/run_20261215T2316Z_refactor_end_to_end/query_results/timeline.txt`, `batches.txt`, `alert_transitions.txt`, `mailpit_inbox.txt`, `reconcile.md` |
 
 ## Operations
 
@@ -299,7 +299,8 @@ analyst the live dashboard is behind.
 job; how to tell healthy from slow, stuck or dead; what to do when the
 freshness alert fires; step-by-step recovery for a killed job (Drill 1) and for
 a change to the scoreboard's aggregation (Drill 2); and when the checkpoint may
-be deleted. Both drills were rehearsed by following it word for word, and the
+be deleted. Both drills were rehearsed by following it word for word (Drill 2's
+steps were reordered afterwards; the runbook's header says how), and the
 killed-job recovery was then followed cold, twice, by a tester with no access
 to the code: an AI agent standing in for the teammate the brief asks for, not a
 person.
@@ -307,7 +308,7 @@ person.
 | Drill | Result | Evidence |
 |---|---|---|
 | 1: job killed (`kill -9`) at the moment its database transaction was open | The in-flight batch had committed in PostgreSQL but not in Spark's checkpoint; on restart it re-ran with the same files and inserted nothing. All 120 files and 9,501 rows the feed delivered are stored, each file with its exact row count; scoreboard 0 mismatches | `runs/run_20261215T2039Z_drill1_job_killed/query_results/` |
-| Runbook followed cold, first attempt: job killed during a live feed on a fresh copy | Service restored 29 s after the tester started reading, but the reconciliation could not pass while the feed ran (it counted a file landed seconds earlier as missing); also a false alarm on a brand-new database and nine smaller gaps. All fixed. Nothing was lost: 160 files and 12,600 rows once the feed ended | `runs/run_20261220T0922Z_runbook_cold_test/query_results/tester_report.md` |
+| Runbook followed cold, first attempt: job killed during a live feed on a fresh copy | Service restored 29 s after the tester started reading, but the reconciliation could not pass while the feed ran (it counted a file landed seconds earlier as missing); also a false alarm on a brand-new database and eight smaller gaps. All fixed. Nothing was lost: 160 files and 12,600 rows once the feed ended | `runs/run_20261220T0922Z_runbook_cold_test/query_results/tester_report.md` |
 | Runbook followed cold, second attempt, after the fixes | No blocker. Restart 21 s after the tester started reading; `[CLEARED]` 72 s in; reconciliation PASSED during the live feed, and over all 143 files and 11,790 rows after it | `runs/run_20261220T0947Z_runbook_cold_retest/query_results/tester_report.md` |
 | 2: scoreboard switched from 1-minute to 5-minute windows during a live feed, then rolled back | Checkpoint kept; history rebuilt from the event table in one transaction; events identical before and after; 0 windows of the old size left; totals equal the event table; 0 mismatches after the switch and after the rollback; no alert | `runs/run_20261215T2047Z_drill2_scoreboard_change/query_results/` |
 
@@ -372,6 +373,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 |---|---|
 | `docker-compose.yml`, `spark/Dockerfile` | Runtime: PostgreSQL and the Spark container (provided; every image pinned by tag and digest) |
 | `.env.example` | Configuration template, no secrets |
+| `.gitignore` | Keeps `.env`, runtime data (`landing/`, `checkpoints/`, `archive/`), raw run `.log` files, Python caches and local course material out of Git |
 | `ruff.toml` | Lint and format settings for `jobs/` and `tools/` (Python 3.10, the Spark container's version) |
 | `event_generator.py` | Feed simulator (provided, run as shipped) |
 | `jobs/feed_contract.py` | The feed's data contract: parsing, normalisation, quarantine rules and quality flags, shared by every job |
@@ -413,7 +415,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | Document voice | First person ("I chose…"), as the templates are written |
 | ADR alternatives | Alternative A / Alternative B / Alternative C |
 | Finding ids and severity | `F-01`, `F-02`…; severity Critical, High, Medium or Low, defined in `docs/data_findings.md` |
-| Timestamps | UTC, ISO 8601 (`2026-12-15T09:09:24Z`) |
+| Timestamps | UTC throughout. In prose ISO 8601 with `Z` (`2026-12-15T09:09:24Z`, or `20:42:25Z` within one day); timelines whose heading says "All times UTC" and lines copied from logs keep the log's format |
 | Run IDs | `run_<UTC start YYYYMMDDTHHMMZ>_<purpose>` |
 | Python style | `ruff check jobs tools` and `ruff format jobs tools` (ruff 0.17.7) pass with `ruff.toml`; `event_generator.py` is kept as delivered |
 | Commits | Conventional Commits, one logical change each, with a body when not trivial |
@@ -424,6 +426,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 |---|---|---|
 | `docker-compose.yml` | `postgres:16` pinned to `postgres:16.16` and its digest | A floating tag can change between runs; the digest is the one `postgres:16` resolved to on 2026-12-15 |
 | `docker-compose.yml`, `spark/Dockerfile` | Redpanda, Mailpit and the Spark base image pinned by digest as well as tag | A re-pushed tag cannot change the runtime under the measurements |
+| `spark/Dockerfile` | Header comment marks the PostgreSQL JDBC driver as unused | The pipeline writes through psycopg (`jobs/event_sink.py`); the comment said the driver writes to the analytics database |
 | `docker-compose.yml` | Optional tunables (`TRIGGER_INTERVAL`, `MAX_FILES_PER_TRIGGER`, `FRESHNESS_*`, `ALERT_*`) passed through from `.env` | Without this, a value set in `.env` never reached the container; unset, the code's default applies |
 | `docker-compose.yml`, `.env.example` | Comments that addressed the student ("your job", "it is graded") or contradicted the checkpoint volume reworded; `.env.example` lists the optional tunables, commented out | The files describe this pipeline as it is |
 | `docker-compose.yml` | Repaired a comment where two lines had been joined | Readability only |
