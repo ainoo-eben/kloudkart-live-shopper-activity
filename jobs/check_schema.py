@@ -124,7 +124,10 @@ def check_quarantine_once(connection: psycopg.Connection) -> bool:
 
 
 def check_scoreboard_recount(connection: psycopg.Connection) -> bool:
-    """The pipeline's recount, run twice for the test event's window: same absolute counts, second run changes nothing."""
+    """The pipeline's recount, run twice for the test event's window.
+
+    Same absolute counts both times; the second run changes nothing.
+    """
     category, window_start = TEST_WINDOW
     with connection.cursor() as cursor:
         refresh_windows(cursor, {TEST_WINDOW})
