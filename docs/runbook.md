@@ -6,13 +6,17 @@ project folder on the host.
 
 Rehearsed on 2026-12-15 by following it word for word: Drill 1
 (`runs/run_20261215T2039Z_drill1_job_killed`) and Drill 2 with its rollback
-(`runs/run_20261215T2047Z_drill2_scoreboard_change`). Followed cold on
+(`runs/run_20261215T2047Z_drill2_scoreboard_change`; section 6 was reordered
+after that rehearsal to record the event table only once the job has stopped,
+so that run's steps 3 and 4 are today's 4 and 3, and its steps 6 to 8 are
+today's 7 to 9). Followed cold on
 2026-12-20, for a killed job, by a tester with no access to the code (an AI
 agent standing in for a teammate): the first attempt found a blocker and nine
 smaller gaps (`runs/run_20261220T0922Z_runbook_cold_test`); after the fixes a
 second tester restored service and proved the numbers with no blocker
-(`runs/run_20261220T0947Z_runbook_cold_retest`). The second test's seven
-wording points were fixed afterwards and have not been re-tested.
+(`runs/run_20261220T0947Z_runbook_cold_retest`). The second test raised nine
+minor points; the seven acted on were fixed afterwards and have not been
+re-tested.
 
 > **Git Bash on Windows:** put `MSYS_NO_PATHCONV=1` in front of every
 > `docker compose exec` command, or Git Bash rewrites the `/opt/...` paths.
@@ -246,7 +250,7 @@ it in one transaction.
    - The window size is `SCOREBOARD_WINDOW` in `jobs/scoreboard.py`; the
      counting is the SQL in the same file.
    - If the table needs a new column or key, add a new numbered file in
-     `sql/` (for example `006_alter_category_scoreboard.sql`). Never edit a
+     `sql/` (for example `007_alter_category_scoreboard.sql`). Never edit a
      file that has already been applied.
 2. **Tell the Operations analyst** when the scoreboard will switch over. The
    job is stopped for under a minute; if that passes 30 s, a `[FIRING]` and a
@@ -303,7 +307,7 @@ docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
 
 | Section | Must show |
 |---|---|
-| The feed against the file ingestion log | `feed_files_not_logged` = 0, `logged_files_not_in_feed` = 0, `files_with_different_rows` = 0. Every file the feed delivered was stored with every one of its rows, counted independently of Spark. `files_waiting_within_target` (landed under 30 s ago, not stored yet) can be above 0 while the feed runs; it is not a failure. A file waiting longer fails the check |
+| The feed against the file ingestion log | `feed_files_not_logged` = 0, `logged_files_not_in_feed` = 0, `files_with_different_rows` = 0. Every file the feed delivered was stored with every one of its rows, counted independently of Spark. `files_waiting_within_target` (landed under 30 s ago, not stored yet) and `files_landed_during_check` (stored while the report was reading the folders) can be above 0 while the feed runs; neither is a failure. A file waiting longer fails the check |
 | File ingestion log | `data_rows` = `inserted` + `duplicates` + `quarantined` |
 | Stored tables against the log | `events_stored` = `events_logged`, `events_without_file_log` = 0 |
 | Scoreboard totals against the event table | Each pair of columns equal |

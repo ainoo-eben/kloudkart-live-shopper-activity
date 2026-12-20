@@ -96,8 +96,10 @@ the bad field to empty, and flag it.
 
 ### F-05: Late-arriving events and the day boundary — Severity: High
 
-- **What it is:** the time from an event to its file landing varies widely:
-  - 0–30 s: 29,810 events
+- **What it is:** the time from an event to its file landing varies widely.
+  Counts in F-05 are countable rows from the profile, re-sent copies included
+  (31,262 rows; 30,931 unique events in the reconciliation above):
+  - 0–30 s: 29,810 rows
   - 30 s–2 min: 357
   - 2–30 min: 964
   - 30 min–24 h: 103
@@ -105,14 +107,14 @@ the bad field to empty, and flag it.
 
   The median is 13.7 s, the 95th percentile 25.9 s, the 99th percentile 1,200 s (20 min) and the maximum 108,000 s (30 h).
 - **How I detected it:** file landing time (the file's modification time) minus the parsed event time.
-- **Scale:** 1,452 events (4.6%) arrive more than 30 seconds after they happened; 131 (0.42%) more than 30 minutes after.
+- **Scale:** 1,452 rows (4.6%) arrive more than 30 seconds after they happened; 131 (0.42%) more than 30 minutes after.
 - **Effect on the client's number:**
   - 94 events, including 1 purchase worth GHS 2,458.68, belong to a different UTC day than the day they arrived. Counting by arrival puts them in the wrong day's Finance total.
-  - A scoreboard that waited for no late data would miss 1,452 events.
+  - A scoreboard that waited for no late data would miss 1,452 rows.
 - **What I did about it:**
   - Daily totals use event time.
   - The scoreboard counts every event in the minute it happened, however late it lands; no event is dropped for lateness (`decisions/ADR-003-count-late-events-and-settle-minutes-after-30-minutes.md`).
-  - A minute is settled 30 minutes after it ends; 99.58% of events arrive within 30 minutes. The 131 later events, including 3 purchases worth GHS 4,987.70, are late corrections: counted like any other event and reported by `jobs/reconcile.py`.
+  - A minute is settled 30 minutes after it ends; 99.58% of rows arrive within 30 minutes. The 131 later rows, including 3 purchases worth GHS 4,987.70, are late corrections: counted like any other event and reported by `jobs/reconcile.py`.
 - **Residual risk:** a late correction changes a settled minute, and an event up to 30 hours late changes a closed Finance day. The reconcile report shows how many events did so and their value.
 
 ### F-06: Headerless files — Severity: High

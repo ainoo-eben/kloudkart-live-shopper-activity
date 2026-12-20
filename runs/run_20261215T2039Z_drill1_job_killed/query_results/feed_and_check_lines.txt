@@ -1,0 +1,10 @@
+Excerpt from the raw logs (generator.log, freshness_alert.log; kept locally, git-ignored) for the timeline times not in the other files.
+
+Generator (feed start, size and end):
+generator start 2026-12-15T20:40:23Z
+120 file(s), 9501 row(s) written.
+generator end 2026-12-15T20:46:24Z exit=0
+
+Freshness checker, the two checks around the kill (the 20:42:34 check: oldest waiting file 7.5 s old, so it landed at 20:42:27):
+2026-12-15 20:42:24,600 INFO freshness_alert check state=OK lag=5.6s waiting=2 oldest_waiting=3.5s committed=3 worst_committed=5.6s
+2026-12-15 20:42:34,603 INFO freshness_alert check state=OK lag=7.5s waiting=3 oldest_waiting=7.5s committed=2 worst_committed=4.6s

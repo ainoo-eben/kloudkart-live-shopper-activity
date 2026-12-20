@@ -2,7 +2,8 @@
 # the lab needs, baked in so nothing is downloaded when the job starts.
 #
 #   Spark 4.1.3, Scala 2.13, Java 17, Python 3 (apache/spark official image)
-#   PostgreSQL JDBC driver 42.7.13        -> writing to the analytics database
+#   PostgreSQL JDBC driver 42.7.13        -> provided; unused: the pipeline writes
+#                                            through psycopg (installed below)
 #   spark-sql-kafka-0-10 4.1.3 + deps     -> the optional Kafka/Redpanda path
 #
 # The connector version must match the Spark version exactly. If you change

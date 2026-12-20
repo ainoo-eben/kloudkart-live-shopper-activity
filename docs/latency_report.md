@@ -141,9 +141,9 @@ of every run from 1846Z on is in that run's `query_results/spark_progress_*.md`;
 
 ## Caveats
 
-- One run per configuration. For p99, 399 files leave about 4 files above it,
-  so treat p99 as indicative. Median, p95 and worst are each backed by the
-  whole run.
+- One run per configuration. The report gives median, p95 and worst, each
+  backed by the whole run; it gives no p99, which 399 files (about 4 above
+  it) could not support.
 - `committed_at` is written by the batch's last statement, a few milliseconds
   before the commit itself. Readers see the rows those milliseconds later.
 - The first minute includes Spark's warm-up: batch 0 took 5.81 s to process.
