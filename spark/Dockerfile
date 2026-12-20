@@ -36,8 +36,9 @@ RUN set -eux; cd /opt/spark/jars; \
     chmod 644 /opt/spark/jars/*.jar
 
 # psycopg lets a foreachBatch function run SQL (e.g. INSERT ... ON CONFLICT)
-# that the plain JDBC writer can't express.
-RUN pip install --no-cache-dir "psycopg[binary]==3.3.6"
+# that the plain JDBC writer can't express. typing_extensions is psycopg's own
+# dependency, pinned too so a rebuild installs exactly the same packages.
+RUN pip install --no-cache-dir "psycopg[binary]==3.3.6" "typing_extensions==4.16.0"
 
 RUN mkdir -p /opt/kloudkart/landing /opt/kloudkart/checkpoints /opt/kloudkart/jobs \
     && chown -R spark:spark /opt/kloudkart
