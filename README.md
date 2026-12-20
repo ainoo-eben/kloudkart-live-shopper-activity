@@ -276,10 +276,12 @@ docker compose exec spark python3 /opt/kloudkart/jobs/freshness_alert.py
 So one outage sends exactly one FIRING email and one CLEARED email, plus a
 reminder every 30 minutes if it lasts that long. If an email cannot be sent,
 the state is left unchanged and the next check tries again. If the database
-cannot be read, that counts as a breach.
+cannot be read, that counts as a breach, and the email says freshness is
+unknown and why. The runbook creates the tables before it starts the checker,
+so a brand-new database does not raise this alarm.
 
 **Who acts and what they do first.** The on-call data engineer. The email
-lists the first steps: check that the streaming job is running and restart it
+points to `docs/runbook.md`, section 4, and lists the first steps: check that the streaming job is running and restart it
 if not (it resumes from its checkpoint without double counting). Otherwise,
 read its last `progress batch=` line to see which step is slow, then check
 PostgreSQL. If the lag is not falling within 15 minutes, tell the Operations
