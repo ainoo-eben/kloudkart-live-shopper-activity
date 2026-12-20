@@ -1,0 +1,9 @@
+activity.cart_conversion_watch on the clean database, after the feed and the re-upload:
+        category        |         as_of          | carts_last_30_min | purchases_last_30_min | purchases_per_cart_last_30_min | purchases_per_cart_previous_2_h |            signal            
+------------------------+------------------------+-------------------+-----------------------+--------------------------------+---------------------------------+------------------------------
+ Fashion                | 2026-12-20 20:44:00+00 |               125 |                    19 |                          0.152 |                                 | no usual rate to compare yet
+ Groceries              | 2026-12-20 20:44:00+00 |               135 |                    27 |                          0.200 |                                 | no usual rate to compare yet
+ Phones and Accessories | 2026-12-20 20:44:00+00 |               183 |                    40 |                          0.219 |                                 | no usual rate to compare yet
+ Appliances             | 2026-12-20 20:44:00+00 |               137 |                    40 |                          0.292 |                                 | no usual rate to compare yet
+(4 rows)
+
