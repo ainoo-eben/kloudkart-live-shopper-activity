@@ -57,7 +57,10 @@ All runtime components are pinned:
 | PostgreSQL | 16.16 | `docker-compose.yml` |
 | Spark (Scala 2.13, Java 17, Python 3.10.12) | 4.1.3 | `spark/Dockerfile` |
 | PostgreSQL JDBC driver (provided, unused: the pipeline writes through psycopg) | 42.7.13 | `spark/Dockerfile` |
-| psycopg | 3.3.6 | `spark/Dockerfile` |
+| psycopg, psycopg-binary (and its dependency typing_extensions) | 3.3.6 (4.16.0) | `spark/Dockerfile` |
+| Mailpit (alert inbox) | v1.31.3 | `docker-compose.yml` |
+| Redpanda (provided for the Kafka stretch; not used) | v26.2.3 | `docker-compose.yml` |
+| spark-sql-kafka 4.1.3, kafka-clients 3.9.1, commons-pool2 2.12.1 (provided for the Kafka stretch; not used) | as listed | `spark/Dockerfile`, each checked against its Maven Central SHA-1 |
 
 ## Setup
 
@@ -92,12 +95,14 @@ Git Bash on Windows rewrites arguments that look like Unix paths
 `MSYS_NO_PATHCONV=1` in Git Bash; PowerShell and Linux or macOS shells
 need nothing extra.
 
-Reproduced from scratch on 2026-12-15 (commit `167b11e`): a fresh clone and a
-copy of `.env`, run as a separate compose project with new, empty volumes,
-followed this README through a 3-minute feed, a rerun on the same checkpoint
-and a re-upload. Nothing was counted twice, no file took over 30 s, the
+Reproduced from scratch on 2026-12-15 (commit `167b11e`) and again on
+2026-12-20 on the latest code (commit `a54ceff`): a fresh clone and a copy of
+`.env`, run as a separate compose project with new, empty volumes, followed
+this README through a 3-minute feed, a rerun on the same checkpoint and a
+re-upload. Both times nothing was counted twice, no file took over 30 s, the
 reconciliation passed and the schema checks passed 6 of 6
-(`runs/run_20261215T2342Z_clean_reproduction/query_results/`).
+(`runs/run_20261215T2342Z_clean_reproduction/query_results/`,
+`runs/run_20261220T2038Z_clean_reproduction/query_results/`).
 
 ## Database schema
 
@@ -337,7 +342,10 @@ choice of Spark is in
 
 The generator runs on the host and writes CSV micro-batches into `landing/`.
 The cohort name seeds the feed, so the same cohort always produces the same
-events and defects. This project uses cohort `cohort_1`.
+sequence of events and defects. Event times and file names follow the clock,
+and the generator paces itself with sleeps, so timestamps, latency and
+throughput change from run to run; every figure in the documents names the
+run it came from (`runs/run_log.md`). This project uses cohort `cohort_1`.
 
 ```
 python event_generator.py --cohort cohort_1 --out ./landing
@@ -426,6 +434,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 |---|---|---|
 | `docker-compose.yml` | `postgres:16` pinned to `postgres:16.16` and its digest | A floating tag can change between runs; the digest is the one `postgres:16` resolved to on 2026-12-15 |
 | `docker-compose.yml`, `spark/Dockerfile` | Redpanda, Mailpit and the Spark base image pinned by digest as well as tag | A re-pushed tag cannot change the runtime under the measurements |
+| `spark/Dockerfile` | `typing_extensions==4.16.0` pinned next to psycopg | psycopg installs it as a dependency; unpinned, a rebuild could pull a newer version (4.16.0 is the version the image already had) |
 | `spark/Dockerfile` | Header comment marks the PostgreSQL JDBC driver as unused | The pipeline writes through psycopg (`jobs/event_sink.py`); the comment said the driver writes to the analytics database |
 | `docker-compose.yml` | Optional tunables (`TRIGGER_INTERVAL`, `MAX_FILES_PER_TRIGGER`, `FRESHNESS_*`, `ALERT_*`) passed through from `.env` | Without this, a value set in `.env` never reached the container; unset, the code's default applies |
 | `docker-compose.yml`, `.env.example` | Comments that addressed the student ("your job", "it is graded") or contradicted the checkpoint volume reworded; `.env.example` lists the optional tunables, commented out | The files describe this pipeline as it is |
