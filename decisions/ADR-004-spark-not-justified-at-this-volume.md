@@ -16,8 +16,9 @@ Windows 11, Docker Desktop, with PostgreSQL 16.16 in its own container.
 simulator runs about 16 times faster than the business: 874 purchases in 20
 minutes against Kloud Kart's real 4,000 orders a day. So real traffic is about
 1.6 events per second. Volume is expected to triple within a year, and a flash
-sale doubles traffic for two hours. At feed scale, tripling is 79 events per
-second, and tripling with a flash sale is 158.
+sale doubles traffic for two hours (my reading of the brief; README,
+Assumptions). At feed scale, tripling is 79 events per second, and tripling
+with a flash sale about 157 (158 in the load test, which doubled the rounded 79).
 
 **The load test** (`tools/load_test.py`, `run_20261215T2154Z_load_test`).
 Each step ran the generator at a set rate for 3 minutes while the pipeline

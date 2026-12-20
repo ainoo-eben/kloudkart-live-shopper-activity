@@ -18,7 +18,7 @@ Events reach the landing folder well after they happen
 | Over 24 h | 28 | 0.09% |
 
 The median is 13.7 s, the 99th percentile 20 minutes and the maximum 30 hours.
-Events over 30 minutes late include 3 purchases worth GHS 4,987.70. 94 events,
+Rows over 30 minutes late include 3 purchases worth GHS 4,987.70. 94 rows,
 including 1 purchase worth GHS 2,458.68, land on a later UTC day than the one
 they happened on.
 
@@ -58,11 +58,11 @@ what is counted.**
 - **Coverage.** It covers 99.58% of countable rows: everything but the 131 in the
   long tail.
 - **It ends at the natural break.** Lateness falls off across 2 to 30 minutes
-  (964 events, the 99th percentile at 20 minutes). After that only a thin
-  tail remains: 103 events in the next 23.5 hours.
-- **A shorter threshold** (2 minutes) would label 1,095 events, 3.5%, as
+  (964 rows, the 99th percentile at 20 minutes). After that only a thin
+  tail remains: 103 rows in the next 23.5 hours.
+- **A shorter threshold** (2 minutes) would label 1,095 rows, 3.5%, as
   corrections, and settled minutes would keep moving.
-- **A longer threshold** (24 hours) would settle 103 more events, 0.33%, but
+- **A longer threshold** (24 hours) would settle 103 more rows, 0.33%, but
   no minute would be final for a day, which defeats a live scoreboard.
 
 ## Alternatives considered
@@ -116,7 +116,7 @@ what is counted.**
     happened on.
 - **What it costs the client if I am wrong:** if Nana's team treated the last
   30 minutes as final, they would act on numbers that are still filling; at
-  most 4.6% of events arrive more than 30 s late. The reconcile report shows
+  about 5% of rows arrive more than 30 s late (4.6% in the profiled feed). The reconcile report shows
   how much changed afterwards.
 - **What would make me revisit this:**
   - late corrections above 1% of events;

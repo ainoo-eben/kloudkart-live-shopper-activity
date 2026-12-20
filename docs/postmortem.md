@@ -4,6 +4,9 @@
 - **Author:** Ebenezer Ainoo
 - **Status:** Resolved; follow-up actions open
 - **Evidence:** `runs/run_20261215T2039Z_drill1_job_killed/query_results/`
+- **Drill:** my rehearsal of Drill 1, not the instructor's live drill, which
+  had not taken place when this was written. I killed the job myself during
+  a live feed while it was writing a batch, then recovered it with the runbook.
 
 This post-mortem is blameless. It describes what the system allowed to happen
 and what it did, not who did what.
@@ -56,7 +59,7 @@ laptop (README, Measured on).
 - **How long:** 39 seconds from the kill to the email, and 7.5 seconds after
   freshness actually broke (20:42:57). The alert cannot fire before a waiting
   file is 30 seconds old, and it checks every 10 seconds, so 30 to 40
-  seconds after the last stored file is its designed range.
+  seconds after the first unstored file lands is its designed range.
 - **One email each way:** one FIRING, one CLEARED; no repeats while the
   incident lasted.
 

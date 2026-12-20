@@ -356,7 +356,7 @@ archive once it is stored. A file moved by hand before that is never stored.
   `duplicates` rises and the event and scoreboard totals do not.
 - **Re-sending files on purpose** to re-test it:
   `python event_generator.py --replay ./archive/opt/kloudkart/landing --out ./landing`.
-- **The archive grows** by about 255 MB a day at normal volume. Keep 35 days
+- **The archive grows** by about 260 MB a day at normal volume. Keep 35 days
   of it (one Finance month plus a margin for its close, about 9 GB): long
   enough to re-read any file Finance or a reconciliation questions within the
   month. Deleting archived files never changes the tables, but anything deleted

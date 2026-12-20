@@ -34,8 +34,6 @@ Batch lines from the job's log (commit a54ceff). First run; then the job restart
 2026-12-20 20:43:26,227 INFO shopper_events_ingest run=run_20261220T2038Z_clean_reproduction batch=32 files=1 rows=98 inserted=97 duplicates=0 quarantined=1 windows=12 seconds=1.05 spark_seconds=1.00 write_seconds=0.05
 2026-12-20 20:43:31,297 INFO shopper_events_ingest run=run_20261220T2038Z_clean_reproduction batch=33 files=2 rows=192 inserted=192 duplicates=0 quarantined=0 windows=12 seconds=1.10 spark_seconds=1.04 write_seconds=0.06
 2026-12-20 20:43:36,327 INFO shopper_events_ingest run=run_20261220T2038Z_clean_reproduction batch=34 files=2 rows=106 inserted=104 duplicates=0 quarantined=2 windows=8 seconds=1.14 spark_seconds=1.09 write_seconds=0.04
-2026-12-20 20:46:07,667 INFO shopper_events_ingest run=run_20261220T2038Z_clean_reproduction batch=35 files=3 rows=314 inserted=0 duplicates=313 quarantined=1 windows=0 seconds=10.40 spark_seconds=10.35 write_seconds=0.05
-2026-12-20 20:46:11,619 INFO shopper_events_ingest run=run_20261220T2038Z_clean_reproduction batch=36 files=26 rows=1979 inserted=0 duplicates=1970 quarantined=9 windows=0 seconds=3.09 spark_seconds=2.91 write_seconds=0.18
 === restarted at 20:45:02 on the same checkpoint
 2026-12-20 20:46:07,667 INFO shopper_events_ingest run=run_20261220T2038Z_clean_reproduction batch=35 files=3 rows=314 inserted=0 duplicates=313 quarantined=1 windows=0 seconds=10.40 spark_seconds=10.35 write_seconds=0.05
 2026-12-20 20:46:11,619 INFO shopper_events_ingest run=run_20261220T2038Z_clean_reproduction batch=36 files=26 rows=1979 inserted=0 duplicates=1970 quarantined=9 windows=0 seconds=3.09 spark_seconds=2.91 write_seconds=0.18
