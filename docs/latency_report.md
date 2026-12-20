@@ -94,7 +94,8 @@ the first minute.
 
 As first built, every file met the target, but the job got slower the longer
 it ran: the five slowest files of the first run all landed in its last four
-minutes (files 340 to 396 of 399). Spark's per-batch timing showed two separate causes. Both come from
+minutes (files numbered 340 to 396; the run's 399 files are numbered 2 to
+400). Spark's per-batch timing showed two separate causes. Both come from
 keeping Spark's files on Docker Desktop's shared folder, a Windows folder
 mounted into the Linux container, where every file operation is slow.
 
@@ -154,8 +155,8 @@ of every run from 1846Z on is in that run's `query_results/spark_progress_*.md`;
   arrive. That is one or two files, already stored, and they are not
   re-processed after a restart (`run_20261215T1936Z_replay_from_archive`
   re-processed none).
-- The archive grows by the whole feed, about 255 MB a day at normal volume
-  (3.5 MB in a 20-minute run: files average 8.8 KB). How long to keep it is set
+- The archive grows by the whole feed, about 260 MB a day at normal volume
+  (measured: a file every 3 s averaging 9.0 KB; `run_20261220T2109Z_archive_size`). How long to keep it is set
   in `docs/runbook.md`, section 9.
 - These costs are specific to Docker Desktop's shared folders on Windows. On a
   Linux host or a cloud file system the numbers would differ. Listing an

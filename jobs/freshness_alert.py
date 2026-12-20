@@ -185,7 +185,10 @@ def describe(check: Check) -> str:
 
 
 class AlertState:
-    """OK or FIRING. Fires on the first breach, clears after HEALTHY_CHECKS_TO_CLEAR healthy checks, reminds while firing."""
+    """OK or FIRING.
+
+    Fires on the first breach, clears after HEALTHY_CHECKS_TO_CLEAR healthy checks, and reminds while firing.
+    """
 
     def __init__(self) -> None:
         self.firing_since: dt.datetime | None = None

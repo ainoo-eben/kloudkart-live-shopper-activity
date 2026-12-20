@@ -1,7 +1,7 @@
 # Memo to Nana
 
 **From:** Ebenezer Ainoo, data engineer
-**Date:** 2026-12-15
+**Date:** 2026-12-20
 **Subject:** Live shopper activity: what works, re-upload risk, and whether the system is the right size
 
 ## What I found
@@ -20,12 +20,12 @@ All four are handled, and every row the feed sends is accounted for.
 
 | What you asked for | Status | Evidence |
 |---|---|---|
-| Shopper activity you can query within 30 seconds | Met: typically about 3 seconds; at worst 11 seconds, in the first minute after starting | `docs/latency_report.md` |
+| Shopper activity you can query within 30 seconds | Met: typically 3 to 5 seconds; at worst about 17 seconds, in the first minute after starting | `docs/latency_report.md`, `runs/run_20261220T2038Z_clean_reproduction/` |
 | Purchases counted once, every row accounted for | Met: every check of stored rows against the feed passed | `docs/data_findings.md`, `runs/run_20261215T2316Z_refactor_end_to_end/` |
 | Copes with files late, out of order or re-sent | Met: late activity is counted in the minute it happened | `decisions/ADR-003-count-late-events-and-settle-minutes-after-30-minutes.md` |
 | Per-category views, cart adds and purchases, about every minute | Met: updated within seconds of the activity arriving | `decisions/ADR-002-duplicate-safety-by-key-and-scoreboard-recount.md` |
 | Hear about it when numbers go stale | Met: one email within about 40 seconds, one when it recovers | `docs/runbook.md`, `docs/postmortem.md` |
-| A straight answer on whether you need a big-data engine | Answered below: no | `decisions/ADR-004-…`, `runs/run_20261215T2154Z_load_test/` |
+| A straight answer on whether you need a big-data engine | Answered below: no | ADR-004 in `decisions/`, `runs/run_20261215T2154Z_load_test/` |
 | Beyond the brief: last month's flash-sale problem, carts that stop turning into purchases | Built: flagged per category within half an hour, not the next morning | `docs/improvement.md` |
 
 Every time and volume in this memo was measured on a laptop, with the system

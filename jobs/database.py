@@ -6,11 +6,8 @@ check and reset scripts run with plain python3.
 
 from __future__ import annotations
 
-import os
-
 import psycopg
 
-SQL_DIR = os.environ.get("SQL_DIR", "/opt/kloudkart/sql")
 APPLICATION_NAME = "kloudkart_pipeline"
 
 

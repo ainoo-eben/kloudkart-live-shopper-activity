@@ -109,7 +109,7 @@ the bad field to empty, and flag it.
 - **How I detected it:** file landing time (the file's modification time) minus the parsed event time.
 - **Scale:** 1,452 rows (4.6%) arrive more than 30 seconds after they happened; 131 (0.42%) more than 30 minutes after.
 - **Effect on the client's number:**
-  - 94 events, including 1 purchase worth GHS 2,458.68, belong to a different UTC day than the day they arrived. Counting by arrival puts them in the wrong day's Finance total.
+  - 94 rows, including 1 purchase worth GHS 2,458.68, belong to a different UTC day than the day they arrived. Counting by arrival puts them in the wrong day's Finance total.
   - A scoreboard that waited for no late data would miss 1,452 rows.
 - **What I did about it:**
   - Daily totals use event time.

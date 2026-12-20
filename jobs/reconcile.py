@@ -5,7 +5,8 @@ Read-only. Prints a markdown report:
   folder and the archive, its data rows counted here in plain Python
   (independently of Spark), compared file by file with what the pipeline logged;
 - the file ingestion log's row balance (data rows = inserted + duplicates +
-  quarantined), summed over every file;
+  quarantined), summed over every file; a CHECK constraint on the table
+  already enforces it per file, so this gate is a second line of defence;
 - that the stored tables hold exactly what the log says was inserted;
 - unique events by type, with purchase revenue, and by Finance day (UTC);
 - that every scoreboard window equals an independent recount of the event
@@ -17,8 +18,9 @@ It can run while the feed is live. A file still in the landing folder that
 landed less than the freshness target (30 s) ago has not missed anything yet:
 it is reported as waiting, not as missing. Any other file of the feed that is
 not in the log fails the check. A file committed after the folder listing
-started may have landed after it, so it is reported as landed during the check. Compare "events stored" before and after a
-replay or a crash to prove nothing was counted twice.
+started may have landed after it, so it is reported as landed during the check.
+Compare "events stored" before and after a replay or a crash to prove nothing
+was counted twice.
 
     docker compose exec spark python3 /opt/kloudkart/jobs/reconcile.py
 """
@@ -42,6 +44,7 @@ from settings import (
     HEADER_FIRST_FIELD,
     LANDING_DIR,
     LINE_BREAK,
+    PROMPT_ARRIVAL_SECONDS,
     SETTLED_AFTER_SECONDS,
 )
 
@@ -146,11 +149,11 @@ FEED_AGAINST_LOG = """
            (SELECT count(*) FROM feed JOIN activity.file_ingestion_log logged USING (source_file)
              WHERE logged.data_rows <> feed.data_rows)                     AS files_with_different_rows
 """
-# Events by lateness against the freshness bar and the settling threshold
+# Events by lateness against prompt arrival and the settling threshold
 # (ADR-003): events after the threshold are still counted, and reported here.
 EVENTS_BY_LATENESS = f"""
-    SELECT CASE WHEN landed_at - event_time <= make_interval(secs => %(target_s)s)
-                     THEN '1. within {FRESHNESS_TARGET_SECONDS:g} s'
+    SELECT CASE WHEN landed_at - event_time <= make_interval(secs => %(prompt_s)s)
+                     THEN '1. within {PROMPT_ARRIVAL_SECONDS:g} s'
                 WHEN landed_at - event_time <= make_interval(secs => %(settled_s)s)
                      THEN '2. within the settling threshold'
                 ELSE '3. after the threshold: a late correction' END AS lateness,
@@ -203,7 +206,11 @@ def report_only(rows: Rows) -> list[str]:
 FEED_AGAINST_LOG_GATE = zero("feed_files_not_logged", "logged_files_not_in_feed", "files_with_different_rows")
 # (title, query, gate). A gate returns what is wrong; any failure exits 1.
 SECTIONS = [
-    ("File ingestion log: data rows = inserted + duplicates + quarantined", FILE_LOG_TOTALS, balanced),
+    (
+        "File ingestion log: data rows = inserted + duplicates + quarantined (also a CHECK on the table)",
+        FILE_LOG_TOTALS,
+        balanced,
+    ),
     (
         "Stored tables against the log (a repeated quarantined line is stored once, logged per arrival)",
         STORED_VS_LOGGED,
@@ -226,7 +233,7 @@ SECTIONS = [
 ]
 QUERY_PARAMETERS = {
     **WINDOW_PARAMS,
-    "target_s": FRESHNESS_TARGET_SECONDS,
+    "prompt_s": PROMPT_ARRIVAL_SECONDS,
     "settled_s": SETTLED_AFTER_SECONDS,
 }
 

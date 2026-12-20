@@ -17,8 +17,8 @@ from pathlib import Path
 
 import psycopg
 
-from database import SQL_DIR, connect_database
-from settings import setup_logging
+from database import connect_database
+from settings import SQL_DIR, setup_logging
 
 SCHEMA_FILE_PATTERN = "[0-9][0-9][0-9]_*.sql"
 

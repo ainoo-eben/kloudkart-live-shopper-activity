@@ -1,0 +1,56 @@
+Archive growth at normal volume (run_20261220T2109Z_archive_size, code at 6e70da9).
+Generator: --cohort cohort_1 --out <scratch folder outside landing/> --minutes 2
+
+cohort   : cohort_1
+landing  : <scratch folder> (absolute path on the test machine removed)
+duration : 2 min, a batch every 3s
+Ctrl-C to stop.
+
+  events_000002_20261220T210927.csv  (106 rows)
+  events_000003_20261220T210930.csv  (95 rows)
+  events_000004_20261220T210933.csv  (62 rows)
+  events_000005_20261220T210936.csv  (81 rows)
+  events_000006_20261220T210939.csv  (70 rows)
+  events_000007_20261220T210942.csv  (87 rows)
+  events_000008_20261220T210945.csv  (53 rows)
+  events_000009_20261220T210948.csv  (83 rows)
+  events_000010_20261220T210951.csv  (112 rows)
+  events_000011_20261220T210954.csv  (102 rows)
+  events_000012_20261220T210957.csv  (40 rows)
+  events_000013_20261220T211000.csv  (46 rows)
+  events_000014_20261220T211003.csv  (47 rows)
+  events_000015_20261220T211006.csv  (96 rows)
+  events_000016_20261220T211009.csv  (112 rows)
+  events_000017_20261220T211012.csv  (104 rows)
+  events_000018_20261220T211015.csv  (118 rows)
+  events_000019_20261220T211018.csv  (66 rows)
+  events_000020_20261220T211021.csv  (40 rows)
+  events_000021_20261220T211024.csv  (102 rows)
+  events_000022_20261220T211027.csv  (42 rows)
+  events_000023_20261220T211030.csv  (40 rows)
+  events_000024_20261220T211033.csv  (115 rows)
+  events_000025_20261220T211036.csv  (60 rows)
+  events_000026_20261220T211039.csv  (92 rows)
+  events_000027_20261220T211042.csv  (80 rows)
+  events_000028_20261220T211045.csv  (88 rows)
+  events_000029_20261220T211048.csv  (77 rows)
+  events_000030_20261220T211051.csv  (103 rows)
+  events_000031_20261220T211054.csv  (108 rows)
+  events_000032_20261220T211057.csv  (86 rows)
+  events_000033_20261220T211100.csv  (120 rows)
+  events_000034_20261220T211103.csv  (104 rows)
+  events_000035_20261220T211106.csv  (41 rows)
+  events_000036_20261220T211109.csv  (71 rows)
+  events_000037_20261220T211112.csv  (62 rows)
+  events_000038_20261220T211115.csv  (79 rows)
+  events_000039_20261220T211118.csv  (70 rows)
+  events_000040_20261220T211121.csv  (115 rows)
+  events_000041_20261220T211124.csv  (44 rows)
+
+40 file(s), 3219 row(s) written.
+Row counts are per file as written. What reaches your tables is your problem to account for.
+
+Measured with Python over the written files (pathlib stat sizes):
+files=40 total_bytes=360742 mean_bytes=9019 median_bytes=9138
+one file every 3 s (generator: "a batch every 3s") = 28,800 files a day
+28,800 x 9,019 B = 260 MB a day; 35 days = 9.1 GB

@@ -74,7 +74,7 @@ together give exactly-once results in PostgreSQL from at-least-once delivery.
   stored until it is re-run. One connection writes 2,439 rows per second
   (`run_20261215T2225Z_load_breakdown`), about 93 times today's 26.2 events per
   second and 15 times tripled-with-flash-sale volume (158). The extra
-  complexity buys nothing at this volume (ADR-004, Alternative D).
+  complexity buys nothing at this volume (ADR-004, Alternative C).
 
 ### Alternative C: Row-by-row `INSERT` statements from the driver
 

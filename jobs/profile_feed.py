@@ -29,18 +29,18 @@ from feed_contract import (
     split_fields,
 )
 from runtime import build_spark_session
-from settings import FRESHNESS_TARGET_SECONDS, LANDING_DIR, SETTLED_AFTER_SECONDS
+from settings import LANDING_DIR, PROMPT_ARRIVAL_SECONDS, SETTLED_AFTER_SECONDS
 
 SECONDS_PER_DAY = 24 * 60 * 60
 # Lateness = file landing time minus event time. Bucket edges in seconds, chosen
 # to separate normal jitter, the minutes-late tail and the hours-late tail; two
-# edges are the freshness bar and the settling threshold (ADR-003).
+# edges are named settings: prompt arrival and the settling threshold (ADR-003).
 # Labels are numbered so the report sorts them in order of lateness.
-TARGET_LABEL = f"{FRESHNESS_TARGET_SECONDS:g} s"
+PROMPT_LABEL = f"{PROMPT_ARRIVAL_SECONDS:g} s"
 SETTLED_LABEL = f"{SETTLED_AFTER_SECONDS / 60:g} min"
 LATENESS_BUCKETS = [
-    (0, FRESHNESS_TARGET_SECONDS, f"1. 0-{TARGET_LABEL}"),
-    (FRESHNESS_TARGET_SECONDS, 120, f"2. {TARGET_LABEL}-2 min"),
+    (0, PROMPT_ARRIVAL_SECONDS, f"1. 0-{PROMPT_LABEL}"),
+    (PROMPT_ARRIVAL_SECONDS, 120, f"2. {PROMPT_LABEL}-2 min"),
     (120, SETTLED_AFTER_SECONDS, f"3. 2 min-{SETTLED_LABEL}"),
     (SETTLED_AFTER_SECONDS, SECONDS_PER_DAY, f"4. {SETTLED_LABEL}-24 h"),
     (SECONDS_PER_DAY, None, "5. over 24 h"),
