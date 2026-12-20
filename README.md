@@ -96,7 +96,8 @@ Git Bash on Windows rewrites arguments that look like Unix paths
 need nothing extra.
 
 Reproduced from scratch on 2026-12-15 (commit `167b11e`) and again on
-2026-12-20 on the latest code (commit `a54ceff`): a fresh clone and a copy of
+2026-12-20 (commit `a54ceff`; since then only the latency report's columns
+changed): a fresh clone and a copy of
 `.env`, run as a separate compose project with new, empty volumes, followed
 this README through a 3-minute feed, a rerun on the same checkpoint and a
 re-upload. Both times nothing was counted twice, no file took over 30 s, the
