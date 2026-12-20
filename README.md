@@ -17,7 +17,7 @@ In the brief's order of deliverables:
 
 1. `docs/data_findings.md`: every problem in the feed, ranked by risk to revenue, with a row-by-row reconciliation.
 2. The pipeline: this README (Setup, Database schema, Streaming job, Scoreboard), `jobs/` and `sql/`.
-3. The decisions: `decisions/ADR-001-…` (writing to PostgreSQL), `ADR-002-…` (duplicate safety), `ADR-003-…` (late data), and `docs/latency_report.md`.
+3. The decisions: `decisions/ADR-001-write-each-batch-in-one-postgresql-transaction.md` (writing to PostgreSQL), `decisions/ADR-002-duplicate-safety-by-key-and-scoreboard-recount.md` (duplicate safety), `decisions/ADR-003-count-late-events-and-settle-minutes-after-30-minutes.md` (late data), and `docs/latency_report.md`.
 4. The load test (Load test, below) and `decisions/ADR-004-spark-not-justified-at-this-volume.md`, "Is Spark justified at this volume?".
 5. The freshness alert (Freshness alert, below).
 6. `docs/runbook.md` and the two drills (Operations, below), and `docs/postmortem.md` on drill 1.
