@@ -202,8 +202,9 @@ class StatsSampler(threading.Thread):
 
 def alerts_between(start: float, end: float) -> str:
     try:
-        port = env_value("MAILPIT_UI_PORT", "8025")  # the port compose publishes
-        mailpit_api = f"http://localhost:{port}/api/v1/messages?limit={MAILPIT_PAGE_SIZE}"
+        host = env_value("MAILPIT_HOST", "localhost")  # where compose publishes the inbox; the load test runs there
+        port = env_value("MAILPIT_UI_PORT", "8025")
+        mailpit_api = f"http://{host}:{port}/api/v1/messages?limit={MAILPIT_PAGE_SIZE}"
         messages = json.load(urllib.request.urlopen(mailpit_api, timeout=MAILPIT_TIMEOUT_SECONDS))["messages"]
     except OSError:
         return "Mailpit unreachable"

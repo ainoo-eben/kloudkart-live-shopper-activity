@@ -17,7 +17,7 @@ In the brief's order of deliverables:
 
 1. `docs/data_findings.md`: every problem in the feed, ranked by risk to revenue, with a row-by-row reconciliation.
 2. The pipeline: this README (Setup, Database schema, Streaming job, Scoreboard), `jobs/` and `sql/`.
-3. The decisions: `decisions/ADR-001-…` (writing to PostgreSQL), `ADR-002-…` (duplicate safety), `ADR-003-…` (late data), and `docs/latency_report.md`.
+3. The decisions: `decisions/ADR-001-write-each-batch-in-one-postgresql-transaction.md` (writing to PostgreSQL), `decisions/ADR-002-duplicate-safety-by-key-and-scoreboard-recount.md` (duplicate safety), `decisions/ADR-003-count-late-events-and-settle-minutes-after-30-minutes.md` (late data), and `docs/latency_report.md`.
 4. The load test (Load test, below) and `decisions/ADR-004-spark-not-justified-at-this-volume.md`, "Is Spark justified at this volume?".
 5. The freshness alert (Freshness alert, below).
 6. `docs/runbook.md` and the two drills (Operations, below), and `docs/postmortem.md` on drill 1.
@@ -431,6 +431,7 @@ docker compose exec -T spark spark-submit /opt/kloudkart/jobs/profile_feed.py
 | `docker-compose.yml`, `.env.example` | Comments that addressed the student ("your job", "it is graded") or contradicted the checkpoint volume reworded; `.env.example` lists the optional tunables, commented out | The files describe this pipeline as it is |
 | `docker-compose.yml` | Repaired a comment where two lines had been joined | Readability only |
 | `docker-compose.yml` | `sql/` mounted read-only into the Spark container | The pipeline applies the schema itself at start, so the database reproduces from the feed and `.env` alone |
+| `.env.example` | Optional `MAILPIT_HOST` (commented out; unset means `localhost`) | The load test reads the inbox to record alerts per step; the host comes from configuration like the port, not from code |
 | `.env.example` | `CHECKPOINT_DIR=spark_checkpoints` instead of `./checkpoints` | The compose file's own option for slow shared folders: the checkpoint on a Docker volume keeps Spark's per-trigger overhead flat instead of adding about 2 s from batch 109 on (`docs/latency_report.md`) |
 | `docker-compose.yml` | `archive/` mounted into the Spark container as `ARCHIVE_DIR` | The streaming job moves committed files there, so the landing folder it lists on every trigger stays small (`docs/latency_report.md`) |
 | `docker-compose.yml` | `SPARK_CPUS` passed into the Spark container | The CPU quota does not hide the host's 8 hardware threads from the JVM; jobs run `local[SPARK_CPUS]` so Spark does not oversubscribe its 2-CPU quota |
